@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ingestion Upload</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { font-family: system-ui, Arial, sans-serif; max-width: 980px; margin: 2rem auto; padding: 0 1rem; background: #dfebd8; color: #15251c; }
+    h1 { color: #15251c; margin-bottom: 0.25rem; }
+    h2 { font-size: 1.05rem; margin: 0 0 0.75rem; color: #15251c; }
+    a { color: #27673f; }
+    .card { border: 1px solid #cadcc3; border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem; background: #fff; }
+    label { display: block; margin-top: 0.75rem; font-weight: 600; font-size: 0.9rem; color: #15251c; }
+    input[type=file], input[type=text] { width: 100%; padding: 0.65rem 0.85rem; margin-top: 0.3rem; border: 1px solid #aecda5; border-radius: 8px; font-size: 0.95rem; }
+    input[type=file] { cursor: pointer; }
+    .hint { font-size: 0.85rem; color: #2f4539; margin-top: 0.3rem; }
+    .row { display: flex; gap: 1rem; }
+    .row > * { flex: 1; }
+    button {
+      margin-top: 1rem; padding: 0.8rem 1.25rem; background: #27673f; color: #fff;
+      border: none; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.95rem;
+      display: inline-flex; align-items: center; gap: 0.5rem;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary { background: #2f4539; }
+    button.danger { background: #a94b39; }
+    .spinner {
+      width: 1rem; height: 1rem;
+      border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff;
+      border-radius: 50%; animation: spin 0.7s linear infinite; display: none;
+    }
+    button.loading .spinner { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 0.5rem; margin-bottom: 1.25rem; }
+    .tab { padding: 0.6rem 1.1rem; border: 1px solid #aecda5; border-radius: 8px; cursor: pointer; background: #eaf1e5; font-weight: 600; font-size: 0.9rem; }
+    .tab.active { background: #27673f; color: #fff; border-color: #27673f; }
+    .hidden { display: none !important; }
+
+    /* Drop zone */
+    .dropzone {
+      border: 2px dashed #a8cdc7; border-radius: 10px; padding: 2rem 1rem;
+      text-align: center; cursor: pointer; margin-top: 0.75rem;
+      background: #dcecdc; color: #1c4e30; transition: background 0.2s;
+    }
+    .dropzone.drag-over { background: #dceeeb; border-color: #2f8455; }
+    .dropzone .drop-icon { font-size: 2rem; margin-bottom: 0.35rem; }
+    .dropzone .drop-label { font-weight: 600; }
+    .dropzone .drop-sub { font-size: 0.85rem; opacity: 0.75; margin-top: 0.25rem; }
+
+    /* File queue (before submit) */
+    .file-list { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
+    .file-chip {
+      display: flex; align-items: center; gap: 0.5rem;
+      border: 1px solid #cadcc3; border-radius: 8px; padding: 0.5rem 0.75rem;
+      background: #eaf1e5; font-size: 0.9rem;
+    }
+    .file-chip .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-chip .fsize { color: #2f4539; font-size: 0.8rem; }
+    .file-chip .remove { cursor: pointer; color: #a94b39; font-size: 1.1rem; line-height: 1; }
+
+    /* Job cards */
+    #jobs-panel { display: flex; flex-direction: column; gap: 0.75rem; }
+    .job-card {
+      border: 1px solid #cadcc3; border-radius: 10px; padding: 0.9rem 1rem;
+      background: #fff; font-size: 0.88rem;
+    }
+    .job-card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem; }
+    .job-card-header .jname { font-weight: 700; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge {
+      padding: 0.2rem 0.55rem; border-radius: 6px; font-size: 0.78rem; font-weight: 700; white-space: nowrap;
+    }
+    .badge-queued    { background: #e3e0ee; color: #4a4070; }
+    .badge-running   { background: #f7efdb; color: #7d5417; animation: pulse 1.5s infinite; }
+    .badge-completed { background: #dcecdc; color: #1c4e30; }
+    .badge-failed    { background: #f4ded8; color: #8e3d2d; }
+    .badge-skipped   { background: #dfebd8; color: #2f4539; }
+    .badge-worker    { background: #ebe7f2; color: #574376; }
+    .badge-bg        { background: #e4f2f0; color: #1f4f49; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.6; } }
+    .job-meta { color: #2f4539; margin-bottom: 0.35rem; }
+    .job-meta span { margin-right: 0.75rem; }
+    .job-logs {
+      background: #eaf1e5; border: 1px solid #cadcc3; border-radius: 6px;
+      padding: 0.5rem 0.75rem; font-family: Menlo, monospace; font-size: 0.8rem;
+      max-height: 120px; overflow-y: auto; color: #15251c; white-space: pre-wrap;
+    }
+    .job-logs-toggle { cursor: pointer; color: #27673f; font-size: 0.82rem; margin-top: 0.35rem; }
+
+    /* Queue status bar */
+    #queue-bar {
+      display: flex; align-items: center; gap: 1rem;
+      padding: 0.6rem 1rem; border-radius: 8px; background: #eaf1e5;
+      border: 1px solid #cadcc3; font-size: 0.88rem; margin-bottom: 1rem;
+    }
+    #queue-bar .qitem { display: flex; align-items: center; gap: 0.35rem; }
+    #queue-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: #405249; }
+    #queue-bar .dot.green { background: #2f8455; }
+    #queue-bar .dot.blue  { background: #2f8455; }
+    #queue-bar .dot.red   { background: #a94b39; }
+    .auth-card {
+      border: 1px solid #c3ded9; border-radius: 10px; padding: 1rem 1.1rem;
+      margin-bottom: 1.25rem; background: #dcecdc;
+    }
+    .auth-card.denied { border-color: #e8c3b9; background: #fbf1ef; }
+    .auth-user-chip { font-size: 0.9rem; margin-top: 0.5rem; color: #1c4e30; font-weight: 600; }
+    .auth-signout {
+      margin-top: 0.5rem; padding: 0.35rem 0.75rem; background: #2f4539; color: #fff;
+      border: none; border-radius: 6px; cursor: pointer; font-size: 0.85rem;
+    }
+    .ingest-locked { opacity: 0.45; pointer-events: none; }
+    .dev-admin-row { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 0.5rem; }
+    .dev-admin-row > div { flex: 1; min-width: 140px; }
+  </style>
+<link rel="stylesheet" href="/static/theme.css?v=cc1baf0f" />
+  <script defer src="/static/ambient.js?v=7430ec62"></script>
+</head>
+<body>
+  <h1>Document Ingestion</h1>
+
+  <div id="auth_card" class="auth-card">
+    <strong>Admin identity <span style="font-weight:400;color:#2f4539">(dev)</span></strong>
+    <p class="hint" style="margin:0.35rem 0 0.75rem">
+      Ingestion requires <code>role=admin</code> and <code>user_id=admin_001</code> (no Google sign-in on <code>master</code>).
+      For Google OIDC + production auth, use the <code>release/v1.0</code> branch.
+    </p>
+    <div class="dev-admin-row">
+      <div>
+        <label>User ID</label>
+        <input type="text" id="dev_user_id" value="admin_001" onchange="refreshAuthState()" oninput="refreshAuthState()" />
+      </div>
+      <div>
+        <label>Role</label>
+        <select id="dev_role" onchange="refreshAuthState()">
+          <option value="admin" selected>admin</option>
+          <option value="compliance_officer">compliance_officer</option>
+          <option value="regular_office">regular_office</option>
+          <option value="public">public</option>
+        </select>
+      </div>
+    </div>
+    <div id="auth_denied" class="hint" style="display:none;color:#8e3d2d;margin-top:0.5rem"></div>
+  </div>
+
+  <!-- Queue status bar -->
+  <div id="queue-bar">
+    <div class="qitem"><div class="dot" id="redis-dot"></div> <span id="redis-label">Checking…</span></div>
+    <div class="qitem"><span>Queue depth: <strong id="queue-depth">—</strong></span></div>
+    <div class="qitem"><span>Failed jobs: <strong id="failed-count">—</strong></span></div>
+    <button class="secondary" style="margin-top:0;padding:0.35rem 0.75rem;font-size:0.82rem" onclick="refreshQueueStatus()">Refresh</button>
+  </div>
+
+  <!-- Upload card -->
+  <div class="card" id="ingest_card">
+    <div class="tabs">
+      <div class="tab active" id="tab-unstructured" onclick="switchTab('unstructured')">Unstructured (PDF)</div>
+      <div class="tab" id="tab-cypher" onclick="switchTab('cypher')">Cypher</div>
+      <div class="tab" id="tab-admin" onclick="switchTab('admin')">Admin</div>
+    </div>
+
+    <!-- Unstructured panel -->
+    <div id="panel-unstructured">
+      <h2>Upload one or more PDFs</h2>
+
+      <!-- Drop zone -->
+      <div class="dropzone" id="dropzone"
+           ondragover="ev.preventDefault();this.classList.add('drag-over')"
+           ondragleave="this.classList.remove('drag-over')"
+           ondrop="handleDrop(event)"
+           onclick="document.getElementById('file-picker').click()">
+        <div class="drop-icon">📄</div>
+        <div class="drop-label">Drop PDFs here or click to browse</div>
+        <div class="drop-sub">Multiple files supported — all submitted concurrently</div>
+      </div>
+      <input type="file" id="file-picker" accept=".pdf" multiple class="hidden"
+             onchange="addFiles(this.files)" />
+      <!-- webkitdirectory picks a whole folder, recursively. The browser hands
+           over EVERY file in it, so unsupported ones are filtered client-side
+           rather than uploaded and turned into failed jobs one at a time. -->
+      <input type="file" id="folder-picker" webkitdirectory directory multiple class="hidden"
+             onchange="addFolder(this.files)" />
+      <div style="margin-top:0.5rem; display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap">
+        <button type="button" class="secondary"
+                onclick="document.getElementById('folder-picker').click()">📁 Choose folder…</button>
+        <span id="folder-note" style="font-size:0.85rem;color:#2f4539"></span>
+      </div>
+
+      <div class="file-list" id="file-list"></div>
+
+      <div class="row" style="margin-top:0.75rem">
+        <div>
+          <label>Doc key prefix <span style="font-weight:400;color:#2f4539">(optional)</span></label>
+          <input type="text" id="doc-key-prefix" placeholder="e.g. my-report  →  my-report-1, my-report-2…" />
+          <div class="hint">Stable logical ID used for versioning. Same key + same file = skipped. Same key + new file = new revision.</div>
+        </div>
+        <div>
+          <label>Job name <span style="font-weight:400;color:#2f4539">(optional)</span></label>
+          <input type="text" id="job-name" placeholder="batch-upload-01" />
+        </div>
+      </div>
+
+      <button id="submit-btn" onclick="submitAll()">
+        <div class="spinner"></div>
+        <span id="submit-label">Submit all</span>
+      </button>
+    </div>
+
+    <!-- Cypher panel -->
+    <div id="panel-cypher" class="hidden">
+      <h2>Upload Cypher (schema + data)</h2>
+      <p class="hint">Execute a <code>.cypher</code> file directly in Neo4j. Requires <code>role=admin</code> and <code>ALLOW_CYPHER_INGEST=true</code>.</p>
+      <label>Cypher file</label>
+      <input type="file" id="cypher-file" accept=".cypher,.cql,.txt" />
+      <div class="row">
+        <div><label>Job name</label><input type="text" id="cypher-job-name" placeholder="my-dataset-load" /></div>
+      </div>
+      <label>OpenAI API key <span style="font-weight:400;color:#2f4539">(optional)</span></label>
+      <input type="text" id="cypher-openai-key" placeholder="sk-…" />
+      <button onclick="submitCypher()"><div class="spinner"></div><span>Submit Cypher</span></button>
+    </div>
+
+    <!-- Admin panel -->
+    <div id="panel-admin" class="hidden">
+      <h2>Admin tools</h2>
+      <p class="hint" style="color:#a94b39">Danger: wipes Neo4j completely. Requires <code>role=admin</code> and <code>ALLOW_DB_RESET=true</code>.</p>
+      <button class="danger" onclick="resetDb()"><div class="spinner"></div><span>Reset Neo4j DB</span></button>
+      <div id="admin-status" style="margin-top:0.75rem;font-size:0.88rem"></div>
+    </div>
+  </div>
+
+  <!-- Live jobs panel -->
+  <div class="card" id="jobs_card">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.75rem">
+      <h2 style="margin:0">Active &amp; recent jobs</h2>
+      <div style="display:flex;gap:0.5rem;align-items:center">
+        <label style="margin:0;font-weight:400;font-size:0.85rem">
+          <input type="checkbox" id="auto-refresh" checked onchange="toggleAutoRefresh(this.checked)" />
+          Auto-refresh
+        </label>
+        <button class="secondary" style="margin-top:0;padding:0.35rem 0.75rem;font-size:0.82rem" onclick="loadJobList()">Refresh now</button>
+      </div>
+    </div>
+    <div id="jobs-panel"><p style="color:#2f4539;font-size:0.9rem">No jobs yet. Upload a document to get started.</p></div>
+  </div>
+
+  <script>
+    let currentRole = null;
+
+    function getDevAdmin() {
+      return {
+        user_id: (document.getElementById('dev_user_id').value || 'admin_001').trim(),
+        role: document.getElementById('dev_role').value || 'public',
+      };
+    }
+
+    function appendDevAdmin(formData) {
+      const d = getDevAdmin();
+      formData.append('user_id', d.user_id);
+      formData.append('role', d.role);
+    }
+
+    function devAdminQuery() {
+      const d = getDevAdmin();
+      return 'user_id=' + encodeURIComponent(d.user_id) + '&role=' + encodeURIComponent(d.role);
+    }
+
+    function refreshAuthState() {
+      const denied = document.getElementById('auth_denied');
+      const card = document.getElementById('auth_card');
+      const ingest = document.getElementById('ingest_card');
+      const jobsCard = document.getElementById('jobs_card');
+      const queueBar = document.getElementById('queue-bar');
+      const d = getDevAdmin();
+      currentRole = d.role;
+
+      denied.style.display = 'none';
+      if (d.role === 'admin') {
+        card.classList.remove('denied');
+        ingest.classList.remove('ingest-locked');
+        jobsCard.classList.remove('ingest-locked');
+        queueBar.classList.remove('ingest-locked');
+        refreshQueueStatus();
+        loadJobList();
+      } else {
+        card.classList.add('denied');
+        denied.style.display = 'block';
+        denied.textContent = 'Ingestion requires role=admin (current: ' + d.role + ').';
+        ingest.classList.add('ingest-locked');
+        jobsCard.classList.add('ingest-locked');
+        queueBar.classList.add('ingest-locked');
+      }
+    }
+
+    // ── File staging ────────────────────────────────────────────────────────
+    let stagedFiles = [];
+
+    function addFiles(fileList) {
+      for (const f of fileList) {
+        if (!stagedFiles.find(x => x.name === f.name && x.size === f.size)) {
+          stagedFiles.push(f);
+        }
+      }
+      renderFileList();
+    }
+
+    // Extensions the server has a parser for; mirrors
+    // parser_registry.supported_extensions(). Filtering here means a folder of
+    // 200 files with 3 PDFs uploads 3 files, not 200 -- and the reason each
+    // other file was left out is shown rather than discovered later as a
+    // failed job.
+    // PDF only: the Word/PowerPoint/Excel parsers were rolled back, so
+    // staging one here would upload a file nothing can parse and fail
+    // server-side instead of being filtered out with a visible count.
+    const SUPPORTED = ['.pdf'];
+
+    function addFolder(fileList) {
+      const all = Array.from(fileList);
+      const keep = all.filter(f =>
+        SUPPORTED.some(ext => f.name.toLowerCase().endsWith(ext)));
+      addFiles(keep);
+      const skipped = all.length - keep.length;
+      const note = document.getElementById('folder-note');
+      note.textContent = keep.length
+        ? `${keep.length} staged from folder` + (skipped ? `, ${skipped} skipped` : '')
+        : `no supported files in that folder (${all.length} skipped)`;
+      // Re-picking the SAME folder fires no change event unless the value is
+      // cleared, which looks like the button silently doing nothing.
+      document.getElementById('folder-picker').value = '';
+    }
+
+    function removeFile(idx) {
+      stagedFiles.splice(idx, 1);
+      renderFileList();
+    }
+
+    function renderFileList() {
+      const el = document.getElementById('file-list');
+      if (!stagedFiles.length) { el.innerHTML = ''; return; }
+      el.innerHTML = stagedFiles.map((f, i) => `
+        <div class="file-chip">
+          <span class="fname">${esc(f.name)}</span>
+          <span class="fsize">${(f.size/1024/1024).toFixed(2)} MB</span>
+          <span class="remove" onclick="removeFile(${i})" title="Remove">✕</span>
+        </div>`).join('');
+      document.getElementById('submit-label').textContent =
+        stagedFiles.length === 1 ? 'Submit 1 file' : `Submit all ${stagedFiles.length} files`;
+    }
+
+    function handleDrop(ev) {
+      ev.preventDefault();
+      document.getElementById('dropzone').classList.remove('drag-over');
+      const files = ev.dataTransfer.files;
+      addFiles(files);
+    }
+
+    // ── Tab switching ───────────────────────────────────────────────────────
+    function switchTab(name) {
+      ['unstructured','cypher','admin'].forEach(t => {
+        document.getElementById('tab-'+t).classList.toggle('active', t === name);
+        document.getElementById('panel-'+t).classList.toggle('hidden', t !== name);
+      });
+    }
+
+    // ── Submit all staged files concurrently ────────────────────────────────
+    async function submitAll() {
+      if (currentRole !== 'admin') { alert('Set role=admin for ingestion.'); return; }
+      if (!stagedFiles.length) { alert('Select at least one PDF file.'); return; }
+      const btn = document.getElementById('submit-btn');
+      btn.disabled = true; btn.classList.add('loading');
+      document.getElementById('submit-label').textContent = `Submitting ${stagedFiles.length} file(s)…`;
+
+      const keyPrefix = document.getElementById('doc-key-prefix').value.trim();
+      const jobName   = document.getElementById('job-name').value.trim();
+
+      // Fire all uploads in parallel
+      const uploads = stagedFiles.map((file, i) => {
+        const fd = new FormData();
+        fd.append('file', file);
+        if (jobName)   fd.append('job_name', jobName || file.name);
+        if (keyPrefix) fd.append('doc_key', stagedFiles.length === 1 ? keyPrefix : `${keyPrefix}-${i+1}`);
+        appendDevAdmin(fd);
+        return submitFile(fd, file.name);
+      });
+
+      await Promise.allSettled(uploads);
+
+      // Reset
+      stagedFiles = [];
+      renderFileList();
+      btn.disabled = false; btn.classList.remove('loading');
+      document.getElementById('submit-label').textContent = 'Submit all';
+      document.getElementById('file-picker').value = '';
+      await loadJobList();
+    }
+
+    async function submitFile(formData, filename) {
+      const tempId = 'pending-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      upsertJobCard({ job_id: tempId, _filename: filename, status: 'uploading', dispatch: null, logs: [] });
+
+      try {
+        const res = await fetch('/ingest/unstructured', { method: 'POST', body: formData });
+        if (!res.ok) {
+          const t = await res.text();
+          let msg = t; try { msg = JSON.parse(t).detail || t; } catch(_) {}
+          upsertJobCard({ job_id: tempId, _filename: filename, status: 'failed', error: msg, logs: [] });
+          return;
+        }
+        const data = await res.json();
+        // Replace temp card with real job id
+        removeJobCard(tempId);
+        upsertJobCard({ ...data, _filename: filename, status: data.status, logs: [] });
+        // Start polling this job
+        pollJob(data.job_id, filename);
+      } catch(err) {
+        upsertJobCard({ job_id: tempId, _filename: filename, status: 'failed', error: err.message, logs: [] });
+      }
+    }
+
+    // ── Cypher submit ───────────────────────────────────────────────────────
+    async function submitCypher() {
+      if (currentRole !== 'admin') { alert('Set role=admin for ingestion.'); return; }
+      const file = document.getElementById('cypher-file').files[0];
+      if (!file) { alert('Select a Cypher file.'); return; }
+      const fd = new FormData();
+      fd.append('file', file);
+      const jn = document.getElementById('cypher-job-name').value;
+      const key = document.getElementById('cypher-openai-key').value;
+      if (jn) fd.append('job_name', jn);
+      if (key) fd.append('openai_key', key);
+      appendDevAdmin(fd);
+
+      try {
+        const res = await fetch('/ingest/cypher', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) { alert('Error: ' + (data.detail || JSON.stringify(data))); return; }
+        upsertJobCard({ ...data, _filename: file.name, logs: [] });
+        pollJob(data.job_id, file.name);
+        loadJobList();
+      } catch(err) { alert('Error: ' + err.message); }
+    }
+
+    // ── Job polling ─────────────────────────────────────────────────────────
+    const activePolls = new Map(); // job_id → intervalId
+
+    function pollJob(jobId, filename) {
+      if (activePolls.has(jobId)) clearInterval(activePolls.get(jobId));
+      const tick = async () => {
+        try {
+          const res = await fetch('/ingest/jobs/' + encodeURIComponent(jobId) + '?' + devAdminQuery());
+          if (!res.ok) return;
+          const data = await res.json();
+          data._filename = filename;
+          upsertJobCard(data);
+          const st = (data.status||'').toLowerCase();
+          if (st === 'completed' || st === 'failed') {
+            clearInterval(activePolls.get(jobId));
+            activePolls.delete(jobId);
+          }
+        } catch(_) {}
+      };
+      tick();
+      activePolls.set(jobId, setInterval(tick, 2500));
+    }
+
+    // ── Job card rendering ──────────────────────────────────────────────────
+    const jobData = new Map(); // job_id → data
+    const jobOrder = [];       // insertion order
+
+    function removeJobCard(id) {
+      jobData.delete(id);
+      const idx = jobOrder.indexOf(id);
+      if (idx > -1) jobOrder.splice(idx, 1);
+      const el = document.getElementById('jcard-' + id);
+      if (el) el.remove();
+    }
+
+    function upsertJobCard(data) {
+      const id = data.job_id;
+      const isNew = !jobData.has(id);
+      jobData.set(id, data);
+      if (isNew) jobOrder.unshift(id);
+      renderJobCard(id, data);
+    }
+
+    function statusBadge(status, skipped) {
+      if (skipped) return '<span class="badge badge-skipped">SKIPPED (dup)</span>';
+      const s = (status||'').toLowerCase();
+      const map = {
+        queued: 'badge-queued', uploading: 'badge-running',
+        validating: 'badge-running', parsing: 'badge-running',
+        building_structure: 'badge-running', semantic_enrichment: 'badge-running',
+        vision_enrichment: 'badge-running', exporting: 'badge-running',
+        completed: 'badge-completed', failed: 'badge-failed',
+      };
+      const cls = map[s] || 'badge-running';
+      return `<span class="badge ${cls}">${(status||'').toUpperCase()}</span>`;
+    }
+
+    function dispatchBadge(dispatch) {
+      if (!dispatch) return '';
+      if (dispatch === 'worker') return '<span class="badge badge-worker">WORKER</span>';
+      return '<span class="badge badge-bg">IN-PROCESS</span>';
+    }
+
+    function renderJobCard(id, data) {
+      const panel = document.getElementById('jobs-panel');
+      // Clear "no jobs" placeholder
+      if (panel.querySelector('p')) panel.innerHTML = '';
+
+      const safeId = CSS.escape('jcard-' + id);
+      let card = document.getElementById('jcard-' + id);
+      if (!card) {
+        card = document.createElement('div');
+        card.className = 'job-card';
+        card.id = 'jcard-' + id;
+        panel.prepend(card);
+      }
+
+      const name = data._filename || data.name || id.slice(0, 12) + '…';
+      const logs = (data.logs || []).slice(-8).join('\n');
+      const logsId = 'logs-' + id;
+      const logsVisible = card.querySelector('.job-logs')?.style.display !== 'none';
+
+      card.innerHTML = `
+        <div class="job-card-header">
+          <span class="jname" title="${esc(id)}">${esc(name)}</span>
+          ${statusBadge(data.status, data.skipped_duplicate)}
+          ${dispatchBadge(data.dispatch)}
+        </div>
+        <div class="job-meta">
+          ${data.logical_doc_id ? `<span>📄 ${esc(data.logical_doc_id)}</span>` : ''}
+          ${data.version_number  ? `<span>v${data.version_number}</span>` : ''}
+          ${data.revision_id     ? `<span>rev ${esc(data.revision_id.slice(0,8))}…</span>` : ''}
+          ${data.created_at      ? `<span>${new Date(data.created_at).toLocaleTimeString()}</span>` : ''}
+        </div>
+        ${data.error ? `<div style="color:#a94b39;font-size:0.85rem;margin-bottom:0.35rem">⚠ ${esc(data.error)}</div>` : ''}
+        ${logs ? `
+          <div class="job-logs-toggle" onclick="toggleLogs('${id}')">
+            ${logsVisible ? '▾' : '▸'} Logs (${(data.logs||[]).length})
+          </div>
+          <div class="job-logs" id="${logsId}" style="display:${logsVisible ? 'block' : 'none'}">${esc(logs)}</div>
+        ` : ''}
+      `;
+    }
+
+    function toggleLogs(id) {
+      const el = document.getElementById('logs-' + id);
+      if (!el) return;
+      el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    }
+
+    // ── Job list (GET /ingest/jobs) ─────────────────────────────────────────
+    async function loadJobList() {
+      try {
+        const res = await fetch('/ingest/jobs?limit=20&' + devAdminQuery());
+        if (!res.ok) return;
+        const jobs = await res.json();
+        for (const j of jobs) {
+          if (!jobData.has(j.job_id)) {
+            upsertJobCard({ ...j, _filename: j.name || j.logical_doc_id || j.job_id });
+            // Resume polling for in-progress jobs
+            const st = (j.status||'').toLowerCase();
+            if (st !== 'completed' && st !== 'failed' && !activePolls.has(j.job_id)) {
+              pollJob(j.job_id, j.name || j.logical_doc_id || j.job_id);
+            }
+          }
+        }
+      } catch(_) {}
+    }
+
+    // ── Queue status bar ────────────────────────────────────────────────────
+    async function refreshQueueStatus() {
+      try {
+        const res = await fetch('/ingest/queue/status?' + devAdminQuery());
+        const data = await res.json();
+        const dot = document.getElementById('redis-dot');
+        const label = document.getElementById('redis-label');
+        if (data.redis_configured) {
+          dot.classList.add('green'); dot.classList.remove('red');
+          label.textContent = 'Redis connected';
+        } else {
+          dot.classList.remove('green'); dot.classList.add('red');
+          label.textContent = 'In-process mode (no Redis)';
+        }
+        document.getElementById('queue-depth').textContent =
+          data.queue_depth !== null ? data.queue_depth : '—';
+        document.getElementById('failed-count').textContent =
+          Array.isArray(data.failed_jobs) ? data.failed_jobs.length : '—';
+      } catch(_) {
+        document.getElementById('redis-label').textContent = 'Status unavailable';
+      }
+    }
+
+    // ── Auto-refresh ────────────────────────────────────────────────────────
+    let listRefreshTimer = null;
+
+    function toggleAutoRefresh(on) {
+      if (listRefreshTimer) clearInterval(listRefreshTimer);
+      if (on) {
+        listRefreshTimer = setInterval(() => {
+          loadJobList();
+          refreshQueueStatus();
+        }, 5000);
+      }
+    }
+
+    // ── Admin ───────────────────────────────────────────────────────────────
+    async function resetDb() {
+      if (currentRole !== 'admin') { alert('Set role=admin for admin tools.'); return; }
+      if (!confirm('WIPE Neo4j completely — are you sure?')) return;
+      try {
+        const res = await fetch('/admin/reset-neo4j?' + devAdminQuery(), { method: 'POST' });
+        const data = await res.json();
+        document.getElementById('admin-status').textContent =
+          res.ok ? '✅ ' + data.message : '❌ ' + (data.detail || JSON.stringify(data));
+      } catch(err) {
+        document.getElementById('admin-status').textContent = '❌ ' + err.message;
+      }
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────────────────
+    function esc(str) {
+      return String(str||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    // ── Init ─────────────────────────────────────────────────────────────────
+    refreshAuthState();
+    toggleAutoRefresh(true);
+  </script>
+<script src="/static/nav.js?v=cb7fef1f"></script>
+</body>
+</html>

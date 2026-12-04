@@ -1,0 +1,58 @@
+# Document Knowledge Graph — Dependencies
+# pip install -r requirements.txt
+
+# ── Document parsing ─────────────────────
+pymupdf>=1.24.0          # lightweight PDF text + page image extraction
+pdfplumber>=0.11.0       # targeted table/text fallback for weak PDF pages
+pdf-rtldoc==1.2.1  # default PDF backend — geometry-first RTL/bidi + vector-rule tables
+
+# ── OCR fallback (low-confidence pages; requires the tesseract-ocr system
+# package too — see Dockerfile) ─────────
+pytesseract>=0.3.10
+Pillow>=10.0.0
+
+# ── Embeddings + LLM ────────────────────
+# openai is always required (embeddings + the default chat provider).
+# anthropic/google-genai are optional chat providers (MODEL_PROVIDER=anthropic|gemini).
+openai>=1.30.0
+anthropic>=0.40.0
+google-genai>=0.3.0
+fastapi>=0.100.0
+uvicorn>=0.24.0
+python-multipart>=0.0.6
+pydantic>=2.5.0
+
+# ── App runtime (agents, config) ──────────
+python-dotenv>=1.0.0
+langgraph>=0.2.0
+
+# ── Semantic analysis ───────────────────
+numpy>=1.26.0,<2.0.0
+hdbscan>=0.8.33            # density-based clustering for SAME_CATEGORY
+
+# ── Neo4j driver (for live import option) ──
+neo4j>=5.20.0
+
+# ── Scalable ingestion queue (Redis broker + RQ workers) ──────────────────
+# Both are optional at import time: the pipeline degrades gracefully to
+# in-process BackgroundTasks when REDIS_URL is not set.
+redis>=5.0.0
+rq>=1.16.0
+
+# ── Scalable content storage (BLOB_STORE_BACKEND / VECTOR_STORE_BACKEND) ──
+# Optional at import time: only required when the backend env var selects
+# "minio"/"qdrant" instead of the zero-dependency "local"/"memory" defaults.
+minio>=7.2.0
+qdrant-client>=1.9.0
+
+# ── Optional: local embeddings (no API key) ──
+# sentence-transformers>=3.0.0
+
+# ── Retrieval: cross-encoder reranking (RERANK_ENABLED, default on) ──
+# Pulls in torch (CPU wheel) — a real image-size cost, not optional at
+# import time since RerankerService loads it lazily on first query.
+sentence-transformers>=3.0.0
+# Reflecting a live database into the graph: one API over every managed SQL
+# engine, and its reflection reports DECLARED foreign keys, which is what the
+# CSV path can only guess at.
+sqlalchemy>=2.0

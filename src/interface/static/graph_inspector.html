@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Graph Inspector</title>
+  <script src="https://unpkg.com/d3@7/dist/d3.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { font-family: system-ui, Arial, sans-serif; margin: 0; padding: 0; background: #dfebd8; color: #15251c; }
+    header { background: #fff; border-bottom: 1px solid #cadcc3; padding: 0.9rem 1.5rem; display: flex; align-items: center; justify-content: space-between; }
+    header h1 { font-size: 1.15rem; margin: 0; color: #15251c; }
+    header nav a { color: #27673f; text-decoration: none; font-size: 0.9rem; margin-left: 1rem; }
+    /* minmax() on every column, not fixed px -- a fixed "320px 1fr 340px"
+       computes 1fr as ~0 once the viewport is narrower than 320+340=660px
+       (a real laptop/split-screen window width, not an edge case), which
+       silently squeezed the graph canvas to an invisible sliver while the
+       side panels still rendered fine -- looked exactly like "no graph"
+       even though the graph was drawing correctly inside a ~5px column.
+       overflow-x on the layout itself is the fallback below the combined
+       minimums (280+400+300=980px), so the canvas always gets real,
+       usable width -- scroll instead of squeeze. */
+    .layout { display: grid; grid-template-columns: minmax(280px, 320px) minmax(400px, 1fr) minmax(300px, 340px); gap: 0; height: calc(100vh - 58px - var(--app-nav-h, 0px)); overflow-x: auto; }
+
+    .panel { background: #fff; border-right: 1px solid #cadcc3; padding: 1.1rem; overflow-y: auto; }
+    .panel h2 { font-size: 0.95rem; margin: 0 0 0.75rem; color: #15251c; }
+    label { display: block; margin-top: 0.75rem; font-weight: 600; font-size: 0.82rem; color: #15251c; }
+    input[type=text], select { width: 100%; padding: 0.55rem 0.7rem; margin-top: 0.3rem; border: 1px solid #aecda5; border-radius: 8px; font-size: 0.88rem; }
+    .row { display: flex; gap: 0.6rem; }
+    .row > * { flex: 1; }
+    .hint { font-size: 0.78rem; color: #2f4539; margin-top: 0.25rem; }
+
+    .tabs { display: flex; gap: 0.4rem; margin-top: 0.85rem; }
+    .tab { flex: 1; padding: 0.5rem 0.4rem; border: 1px solid #aecda5; border-radius: 8px; cursor: pointer; background: #eaf1e5; font-weight: 600; font-size: 0.78rem; text-align: center; }
+    .tab.active { background: #27673f; color: #fff; border-color: #27673f; }
+    .tab .stage-note { display: block; font-weight: 400; font-size: 0.68rem; opacity: 0.75; margin-top: 0.15rem; }
+
+    button { margin-top: 1rem; padding: 0.65rem 1rem; background: #27673f; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem; width: 100%; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary { background: #2f4539; }
+
+    .stats { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid #cadcc3; }
+    .stat-row { display: flex; justify-content: space-between; font-size: 0.85rem; padding: 0.2rem 0; }
+    .stat-row .k { color: #2f4539; }
+    .stat-row .v { font-weight: 700; color: #15251c; }
+    .breakdown { margin-top: 0.5rem; font-size: 0.78rem; }
+    .breakdown-row { display: flex; justify-content: space-between; padding: 0.12rem 0; color: #2f4539; }
+    .swatch { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; margin-right: 0.4rem; }
+
+    #graph-canvas {
+      width: 100%; height: 100%; position: relative; overflow: hidden;
+      background-color: #eaf1e5;
+      background-image: radial-gradient(circle, #cadcc3 1px, transparent 1px);
+      background-size: 22px 22px;
+    }
+    #graph-canvas svg { display: block; cursor: grab; }
+    #graph-canvas svg:active { cursor: grabbing; }
+    .empty-state { display: flex; align-items: center; justify-content: center; height: 100%; color: #405249; font-size: 0.95rem; text-align: center; padding: 2rem; }
+    .graph-node circle { stroke: #fff; stroke-width: 1.5px; filter: drop-shadow(0 1px 2px rgba(15,23,42,0.35)); transition: r 0.12s ease, filter 0.12s ease; }
+    .graph-node text { font-size: 9.5px; font-weight: 600; fill: #15251c; paint-order: stroke; stroke: #eaf1e5; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+    .graph-node { cursor: pointer; }
+    .graph-node:hover circle { filter: drop-shadow(0 2px 5px rgba(15,23,42,0.5)); }
+    .graph-edge { fill: none; stroke-linecap: round; transition: opacity 0.12s ease, stroke-width 0.12s ease; }
+    .edge-label { font-size: 7.5px; font-weight: 700; letter-spacing: 0.02em; text-anchor: middle; paint-order: stroke; stroke: #eaf1e5; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; text-transform: uppercase; }
+    .edge-toggle { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; color: #2f4539; margin-top: 0.6rem; font-weight: 600; }
+    .edge-toggle input { width: auto; margin: 0; }
+    .zoom-controls { position: absolute; bottom: 14px; right: 14px; display: flex; flex-direction: column; gap: 4px; z-index: 5; }
+    .zoom-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid #aecda5; background: #fff; color: #2f4539; font-size: 1rem; font-weight: 700; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .zoom-btn:hover { background: #dfebd8; }
+    .graph-hint { position: absolute; top: 10px; left: 12px; font-size: 0.72rem; color: #405249; background: rgba(255,255,255,0.85); padding: 0.25rem 0.55rem; border-radius: 6px; z-index: 5; }
+    .error-banner { background: #fbf1ef; color: #8e3d2d; border: 1px solid #e8c3b9; border-radius: 8px; padding: 0.6rem 0.8rem; font-size: 0.82rem; margin-top: 0.75rem; }
+
+    .detail-panel h2 { font-size: 0.95rem; margin: 0 0 0.75rem; color: #15251c; }
+    .detail-empty { color: #405249; font-size: 0.85rem; }
+    .detail-field { margin-bottom: 0.65rem; }
+    .detail-field .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; color: #405249; font-weight: 700; }
+    .detail-field .v { font-size: 0.88rem; color: #15251c; margin-top: 0.15rem; word-break: break-word; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; color: #fff; }
+    pre.props { background: #eaf1e5; border: 1px solid #cadcc3; border-radius: 6px; padding: 0.5rem; font-size: 0.76rem; overflow-x: auto; white-space: pre-wrap; }
+
+    .legend { margin-top: 1.5rem; padding-top: 0.9rem; border-top: 1px solid #cadcc3; }
+    .legend-item { display: flex; align-items: center; font-size: 0.78rem; color: #2f4539; margin-bottom: 0.3rem; }
+
+    .quality { margin-top: 1.5rem; padding-top: 0.9rem; border-top: 1px solid #cadcc3; }
+    .quality .row { display: flex; gap: 0.5rem; }
+    .quality button { margin-top: 0; padding: 0.5rem 0.6rem; font-size: 0.78rem; }
+    .quality-score { margin-top: 0.75rem; padding: 0.6rem 0.7rem; border-radius: 8px; font-size: 0.8rem; }
+    .quality-score.pass { background: #f0f7ee; border: 1px solid #cfe6cd; }
+    .quality-score.fail { background: #fbf1ef; border: 1px solid #e8c3b9; }
+    .quality-score .qs-row { display: flex; justify-content: space-between; padding: 0.1rem 0; }
+    .quality-score .qs-row .k { color: #2f4539; }
+    .quality-score .qs-row .v { font-weight: 700; }
+    .quality-score .qs-badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.68rem; font-weight: 700; color: #fff; margin-left: 0.4rem; }
+    .quality-score .qs-badge.pass { background: #2f8455; }
+    .quality-score .qs-badge.fail { background: #a94b39; }
+    .quality-score .qs-examples { margin-top: 0.4rem; font-size: 0.72rem; color: #7a3427; }
+    /* The dimension breakdown wraps and is the widest row, so it gets its own
+       alignment rather than being squeezed by the flex row's space-between. */
+    .quality-score .qs-row .v > span { white-space: nowrap; }
+    .quality-score .qs-worst { color: #8e3d2d; font-weight: 700; }
+    .quality-score .qs-ci { color: #2f4539; font-size: 0.7rem; font-weight: 400; margin-left: 0.35rem; }
+    .quality-score .qs-note { margin-top: 0.35rem; font-size: 0.7rem; color: #7d5417; }
+    .quality-score .qs-examples li { margin-bottom: 0.15rem; word-break: break-word; }
+
+    /* Searchable document combobox -- a flat <select> stops being usable
+       once a tenant has 100+ ingested documents, so this is a text input
+       that queries /ingest/quality?search= (server-side substring match on
+       id/title/filename) with a debounce, rather than listing everything
+       and filtering client-side. */
+    .doc-combobox { position: relative; }
+    .doc-results {
+      position: absolute; z-index: 20; top: calc(100% + 2px); left: 0; right: 0;
+      max-height: 260px; overflow-y: auto; background: #fff; border: 1px solid #aecda5;
+      border-radius: 8px; box-shadow: 0 6px 16px rgba(15,23,42,0.12); display: none;
+    }
+    .doc-results.open { display: block; }
+    .doc-result-item { padding: 0.5rem 0.7rem; cursor: pointer; font-size: 0.84rem; border-bottom: 1px solid #dfebd8; }
+    .doc-result-item:last-child { border-bottom: none; }
+    .doc-result-item:hover, .doc-result-item.active { background: #dcecdc; }
+    .doc-result-item .drid { font-size: 0.7rem; color: #405249; margin-top: 0.1rem; }
+    .doc-results .doc-empty { padding: 0.6rem 0.7rem; font-size: 0.8rem; color: #405249; }
+    .selected-doc-chip {
+      margin-top: 0.4rem; padding: 0.35rem 0.6rem; border-radius: 8px; background: #dcecdc;
+      border: 1px solid #c3ded9; font-size: 0.78rem; color: #234a44; display: none;
+    }
+    .selected-doc-chip.visible { display: block; }
+
+    /* Page-level validation panel */
+    .pages-panel { margin-top: 1.5rem; padding-top: 0.9rem; border-top: 1px solid #cadcc3; }
+    .pages-panel .row { display: flex; gap: 0.5rem; }
+    .pages-panel button { margin-top: 0; padding: 0.5rem 0.6rem; font-size: 0.78rem; }
+    .pages-summary { margin-top: 0.6rem; font-size: 0.78rem; color: #2f4539; }
+    .page-list { margin-top: 0.6rem; max-height: 260px; overflow-y: auto; border: 1px solid #cadcc3; border-radius: 8px; }
+    .page-row {
+      display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.6rem;
+      font-size: 0.78rem; cursor: pointer; border-bottom: 1px solid #dfebd8;
+    }
+    .page-row:last-child { border-bottom: none; }
+    .page-row:hover { background: #eaf1e5; }
+    .page-row.selected { background: #dcecdc; }
+    .page-row .pg-num { width: 2.6rem; font-weight: 700; color: #cadcc3; flex-shrink: 0; }
+    .page-row .pg-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; flex-shrink: 0; }
+    .page-row .pg-dot.PASS { background: #2f8455; }
+    .page-row .pg-dot.RE_EXTRACT_REQUIRED { background: #a94b39; }
+    .page-row .pg-dot.REPARSE_MISMATCH { background: #a86f1f; }
+    .page-row .pg-cov { color: #2f4539; }
+    .page-row .pg-meta { margin-left: auto; color: #405249; font-size: 0.72rem; }
+    .page-scoped-banner {
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
+      background: #15251c; color: #fff; padding: 0.35rem 0.9rem; border-radius: 999px;
+      font-size: 0.78rem; display: flex; align-items: center; gap: 0.6rem;
+    }
+    .page-scoped-banner button { margin: 0; padding: 0.15rem 0.5rem; font-size: 0.72rem; width: auto; background: #cadcc3; }
+  </style>
+<link rel="stylesheet" href="/static/theme.css?v=cc1baf0f" />
+  <script defer src="/static/ambient.js?v=7430ec62"></script>
+</head>
+<body>
+  <header>
+    <h1>Graph Inspector <span style="font-weight:400;color:#405249;font-size:0.85rem;">— X1 / X2 / final construction stages</span></h1>
+    <nav>
+    </nav>
+  </header>
+
+  <div class="layout">
+    <div class="panel">
+      <h2>Document</h2>
+      <label>Role</label>
+      <select id="role"><option value="admin" selected>admin</option></select>
+      <label>User ID</label>
+      <input type="text" id="user_id" value="admin_001" />
+
+      <label>Logical document</label>
+      <div class="doc-combobox">
+        <input type="text" id="doc_search" placeholder="Search by id, title, or filename…" autocomplete="off" />
+        <div class="doc-results" id="doc_results"></div>
+      </div>
+      <div class="hint" id="doc_hint">Type to search ingested documents…</div>
+      <div class="selected-doc-chip" id="selected_doc_chip"></div>
+
+      <label>Stage</label>
+      <div class="tabs">
+        <div class="tab active" data-stage="x1_structural">X1<span class="stage-note">structural</span></div>
+        <div class="tab" data-stage="x2_semantic">X2<span class="stage-note">+ semantic</span></div>
+        <div class="tab" data-stage="final_neo4j">Final<span class="stage-note">Neo4j</span></div>
+      </div>
+
+      <button id="load_btn" type="button">Load graph</button>
+      <label class="edge-toggle"><input type="checkbox" id="show_edge_labels" checked /> Show relationship names on edges</label>
+      <div id="error_banner"></div>
+
+      <div class="stats" id="stats" style="display:none;">
+        <div class="stat-row"><span class="k">Stage</span><span class="v" id="stat_stage">—</span></div>
+        <div class="stat-row"><span class="k">Nodes</span><span class="v" id="stat_nodes">0</span></div>
+        <div class="stat-row"><span class="k">Edges</span><span class="v" id="stat_edges">0</span></div>
+        <div class="breakdown" id="node_breakdown"></div>
+        <div class="breakdown" id="edge_breakdown"></div>
+      </div>
+
+      <div class="quality">
+        <div style="font-size:0.78rem;font-weight:700;color:#15251c;margin-bottom:0.4rem;">Quality (docs/DESIGN_unstructured_graph_v2.md gate, &ge;90%)</div>
+        <div class="row">
+          <button class="secondary" id="check_axis1_btn" type="button" title="Free — pure Cypher + local PDF parsing">Check X1 (free)</button>
+          <button class="secondary" id="check_axis2_btn" type="button" title="Costs one small LLM call per sampled edge/entity">Check X2 (LLM cost)</button>
+        </div>
+        <div class="hint" id="quality_hint">Scored on demand — never runs automatically.</div>
+        <div id="quality_result"></div>
+      </div>
+
+      <div class="pages-panel">
+        <div style="font-size:0.78rem;font-weight:700;color:#15251c;margin-bottom:0.4rem;">Page-level validation</div>
+        <div class="row">
+          <button class="secondary" id="check_pages_btn" type="button" title="Free — re-parses the stored PDF, no LLM calls">Check pages (free)</button>
+          <button class="secondary" id="back_to_doc_btn" type="button" style="display:none;">Back to document graph</button>
+        </div>
+        <div class="hint" id="pages_hint">Coverage = re-parsed page text vs. what's in the graph. Click a page to see its inner and outer edges.</div>
+        <div class="pages-summary" id="pages_summary"></div>
+        <div class="page-list" id="page_list" style="display:none;"></div>
+      </div>
+
+      <div class="legend">
+        <div style="font-size:0.78rem;font-weight:700;color:#15251c;margin-bottom:0.4rem;">Legend</div>
+        <div id="legend_items"></div>
+      </div>
+    </div>
+
+    <div>
+      <div id="graph-canvas"><div class="empty-state">Pick a document and stage, then "Load graph".</div></div>
+    </div>
+
+    <div class="panel detail-panel">
+      <h2>Details</h2>
+      <div id="detail_body"><div class="detail-empty">Click a node or edge to inspect it.</div></div>
+    </div>
+  </div>
+
+  <script>
+    const NODE_COLORS = {
+      Document: '#eaf1e5', Chapter: '#27673f', Section: '#27673f', Page: '#405249',
+      Region: '#a86f1f', Concept: '#6b5b93', DocRevision: '#2f4539', Unknown: '#aecda5',
+    };
+    const EDGE_COLORS = {
+      CONTAINS: '#405249', PART_OF: '#aecda5', PRECEDES: '#cadcc3', FOLLOWS: '#cadcc3', ROOT: '#cadcc3',
+      SHARES_ENTITY: '#2f8455', SAME_CATEGORY: '#6b5b93', SEMANTICALLY_SIMILAR: '#a86f1f',
+      CONTRADICTS: '#a94b39', ELABORATES: '#27673f', PREREQUISITE_OF: '#2a6b63', MENTIONS: '#6b5b93',
+    };
+    const EDGE_DASH = new Set(['SEMANTICALLY_SIMILAR', 'SAME_CATEGORY', 'SHARES_ENTITY', 'CONTRADICTS', 'ELABORATES', 'PREREQUISITE_OF', 'MENTIONS']);
+    // PART_OF and FOLLOWS are always created as the exact inverse of
+    // CONTAINS and PRECEDES respectively (see light/parser.py's
+    // link_contains and its sequential-edge counterpart) -- every
+    // CONTAINS(parent,child) has a matching PART_OF(child,parent), same
+    // count, same pairs. Feeding vis-network's hierarchical "directed"
+    // layout both directions of the same structural fact creates 2-cycles
+    // between every parent/child, which collapses level assignment: a
+    // real snapshot (42 nodes) rendered as a ~12px-tall sliver instead of
+    // a tree, with individual nodes shrunk to sub-pixel and invisible.
+    // Excluded from the RENDERED graph only -- renderStats/renderLegend
+    // still read the full, undeduped snapshot.edges so counts stay honest.
+    const LAYOUT_INVERSE_DUPLICATES = new Set(['PART_OF', 'FOLLOWS']);
+    const NODE_RADIUS = { Document: 12, Chapter: 8.5, Section: 5.5, Page: 4, Region: 5, Concept: 5.5, DocRevision: 4.5 };
+
+    let currentSnapshot = null;      // whatever's currently drawn on the canvas (doc-level stage OR a page-scoped view)
+    let docLevelSnapshot = null;     // the last doc-level (X1/X2/Final) snapshot loaded, kept aside so "Back to document graph" doesn't need a re-fetch
+    let currentQualityReport = {};  // merged axis1/axis2 results, keyed per doc so switching docs doesn't show stale scores
+    let currentPageReport = null;    // merged page-level validation report for the selected doc
+    let viewingPageNumber = null;    // set while the canvas shows a page-scoped ("inner edges") view instead of the full document graph
+    let currentStage = 'x1_structural';
+    let currentZoom = null;   // d3.zoom behavior, kept so the +/- buttons can drive it
+    let currentSvg = null;
+    let currentEdgeLabelSel = null;  // <text class="edge-label"> selection, kept so the toggle checkbox can show/hide without a full re-render
+
+    let selectedDocId = null;
+    let selectedDocLabel = '';
+    let docSearchDebounce = null;
+    let docResultsActiveIndex = -1;
+    let lastDocResults = [];
+
+    function ctx() {
+      return {
+        user_id: (document.getElementById('user_id').value || 'admin_001').trim(),
+        role: document.getElementById('role').value || 'admin',
+      };
+    }
+
+    function qs(params) {
+      return new URLSearchParams(params).toString();
+    }
+
+    // Searchable document combobox -- queries /ingest/quality?search= (a
+    // server-side substring match on id/title/filename) instead of listing
+    // every ingested document into a <select>, which stops being usable
+    // well before a tenant reaches 100+ documents.
+    function setSelectedDoc(doc) {
+      selectedDocId = doc.logical_doc_id;
+      selectedDocLabel = `${doc.title || doc.logical_doc_id} (v${doc.version_number ?? '?'})`;
+      document.getElementById('doc_search').value = selectedDocLabel;
+      const chip = document.getElementById('selected_doc_chip');
+      chip.textContent = `Selected: ${selectedDocLabel} — id: ${doc.logical_doc_id}`;
+      chip.classList.add('visible');
+      closeDocResults();
+      // Switching documents invalidates any doc-scoped state from before.
+      currentQualityReport = {};
+      currentPageReport = null;
+      docLevelSnapshot = null;
+      viewingPageNumber = null;
+      document.getElementById('quality_result').innerHTML = '';
+      document.getElementById('page_list').style.display = 'none';
+      document.getElementById('pages_summary').innerHTML = '';
+      document.getElementById('back_to_doc_btn').style.display = 'none';
+    }
+
+    function closeDocResults() {
+      const box = document.getElementById('doc_results');
+      box.classList.remove('open');
+      box.innerHTML = '';
+      docResultsActiveIndex = -1;
+    }
+
+    function renderDocResults(docs) {
+      lastDocResults = docs;
+      const box = document.getElementById('doc_results');
+      if (!docs.length) {
+        box.innerHTML = '<div class="doc-empty">No matching documents.</div>';
+        box.classList.add('open');
+        return;
+      }
+      box.innerHTML = docs.map((d, i) => `
+        <div class="doc-result-item" data-index="${i}">
+          <div>${d.title || d.logical_doc_id} <span style="color:#405249;">(v${d.version_number ?? '?'})</span></div>
+          <div class="drid">${d.logical_doc_id}${d.source_filename ? ' · ' + d.source_filename : ''}</div>
+        </div>
+      `).join('');
+      box.classList.add('open');
+      box.querySelectorAll('.doc-result-item').forEach(el => {
+        el.addEventListener('click', () => setSelectedDoc(lastDocResults[Number(el.dataset.index)]));
+      });
+    }
+
+    async function searchDocs(query) {
+      const hint = document.getElementById('doc_hint');
+      try {
+        const c = ctx();
+        const params = { user_id: c.user_id, role: c.role, limit: 25 };
+        if (query) params.search = query;
+        const resp = await fetch(`/ingest/quality?${qs(params)}`);
+        if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`);
+        const docs = await resp.json();
+        renderDocResults(docs);
+        hint.textContent = query
+          ? `${docs.length} match(es) for "${query}".`
+          : `${docs.length} most recent document(s) — keep typing to search all.`;
+      } catch (err) {
+        hint.textContent = `Search failed: ${err.message}`;
+      }
+    }
+
+    function initDocSearch() {
+      const input = document.getElementById('doc_search');
+      input.addEventListener('input', () => {
+        clearTimeout(docSearchDebounce);
+        const value = input.value.trim();
+        docSearchDebounce = setTimeout(() => searchDocs(value), 250);
+      });
+      input.addEventListener('focus', () => searchDocs(input.value.trim()));
+      input.addEventListener('keydown', (e) => {
+        const items = Array.from(document.querySelectorAll('.doc-result-item'));
+        if (!items.length) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          docResultsActiveIndex = e.key === 'ArrowDown'
+            ? Math.min(docResultsActiveIndex + 1, items.length - 1)
+            : Math.max(docResultsActiveIndex - 1, 0);
+          items.forEach((el, i) => el.classList.toggle('active', i === docResultsActiveIndex));
+          items[docResultsActiveIndex].scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'Enter' && docResultsActiveIndex >= 0) {
+          e.preventDefault();
+          setSelectedDoc(lastDocResults[docResultsActiveIndex]);
+        } else if (e.key === 'Escape') {
+          closeDocResults();
+        }
+      });
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.doc-combobox')) closeDocResults();
+      });
+    }
+
+    function setStage(stage) {
+      currentStage = stage;
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.stage === stage));
+    }
+
+    function showError(msg) {
+      const banner = document.getElementById('error_banner');
+      banner.innerHTML = msg ? `<div class="error-banner">${msg}</div>` : '';
+    }
+
+    function endpointFor(docId, stage, c) {
+      const base = stage === 'final_neo4j'
+        ? `/documents/${encodeURIComponent(docId)}/graph-final`
+        : `/documents/${encodeURIComponent(docId)}/graph-snapshot/${stage}`;
+      return `${base}?${qs({ user_id: c.user_id, role: c.role })}`;
+    }
+
+    async function loadGraph() {
+      const docId = selectedDocId;
+      if (!docId) { showError('Pick a document first.'); return; }
+      showError('');
+      const btn = document.getElementById('load_btn');
+      btn.disabled = true;
+      btn.textContent = 'Loading…';
+      try {
+        const c = ctx();
+        const resp = await fetch(endpointFor(docId, currentStage, c));
+        if (!resp.ok) {
+          const body = await resp.json().catch(() => ({}));
+          throw new Error(body.detail || `${resp.status} ${resp.statusText}`);
+        }
+        const snapshot = await resp.json();
+        currentSnapshot = snapshot;
+        docLevelSnapshot = snapshot;
+        viewingPageNumber = null;
+        document.getElementById('back_to_doc_btn').style.display = 'none';
+        renderStats(snapshot);
+        renderGraph(snapshot);
+        renderLegend(snapshot);
+      } catch (err) {
+        showError(err.message);
+        document.getElementById('graph-canvas').innerHTML =
+          `<div class="empty-state">Couldn't load this stage.<br/>${err.message}</div>`;
+        document.getElementById('stats').style.display = 'none';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Load graph';
+      }
+    }
+
+    function renderQualityScore(report) {
+      const box = document.getElementById('quality_result');
+      const a1 = report.axis1, a2 = report.axis2;
+      const passClass = report.passes_gate ? 'pass' : 'fail';
+      const badge = (ok) => `<span class="qs-badge ${ok ? 'pass' : 'fail'}">${ok ? 'PASS' : 'FAIL'}</span>`;
+      let html = `<div class="quality-score ${passClass}">`;
+      const pct = (x) => `${(x * 100).toFixed(1)}%`;
+      // The score is the WORST dimension, so a bare percentage says a
+      // document failed without saying what failed. Break it down, weakest
+      // first, or the number sends you looking in the wrong place — a 10-K
+      // reporting 59.1% is 99.6% correct on structure and 59.1% on titles.
+      const breakdown = (obj, label) => {
+        const entries = Object.entries(obj || {});
+        if (!entries.length) return '';
+        entries.sort((a, b) => a[1] - b[1]);
+        return `<div class="qs-row"><span class="k">${label}</span><span class="v">` +
+          entries.map(([k, v], i) =>
+            `<span class="${i === 0 ? 'qs-worst' : ''}">${k} ${pct(v)}</span>`
+          ).join(' · ') + `</span></div>`;
+      };
+      // A sampled precision is an interval, not a point: two n=15 runs over an
+      // identical graph returned 63% and 80%, and both were read as real.
+      const ci = (pair) => pair
+        ? ` <span class="qs-ci">95% CI ${pct(pair[0])}–${pct(pair[1])}</span>` : '';
+      if (a1) {
+        html += `<div class="qs-row"><span class="k">Axis-1 (${a1.method})</span><span class="v">${pct(a1.score)}${badge(a1.score >= 0.9)}</span></div>`;
+        html += breakdown(a1.dimensions, 'Dimensions (worst first)');
+        html += `<div class="qs-row"><span class="k">Checks passed</span><span class="v">${a1.matched}/${a1.total_ground_truth}</span></div>`;
+      }
+      if (a2) {
+        html += `<div class="qs-row"><span class="k">Axis-2 (idea-linking)</span><span class="v">${pct(a2.score)}${badge(a2.score >= 0.9)}</span></div>`;
+        html += `<div class="qs-row"><span class="k">Edge precision</span><span class="v">${a2.edge_precision ?? '—'}${ci(a2.edge_precision_ci)}</span></div>`;
+        // Each type carries its own sample count — a rate without its
+        // denominator is unreadable, and these denominators are small.
+        const byType = Object.fromEntries(
+          Object.entries(a2.edge_precision_by_type || {}).map(([k, v]) => [
+            `${k} (n=${v.sampled})`, v.precision,
+          ])
+        );
+        html += breakdown(byType, 'By relationship type');
+        html += `<div class="qs-row"><span class="k">Entity grounding</span><span class="v">${a2.entity_grounding_precision ?? '—'}${ci(a2.entity_grounding_ci)}</span></div>`;
+        html += `<div class="qs-row"><span class="k">Sampled</span><span class="v">${a2.sampled_edges} edges, ${a2.sampled_entities} entities</span></div>`;
+        if (a2.sampled_edges && a2.sampled_edges < 50) {
+          html += `<div class="qs-note">Small sample — the interval above is wide. Raise the sample size before reading a change as real.</div>`;
+        }
+        if (a2.invalid_examples && a2.invalid_examples.length) {
+          html += `<div class="qs-examples">Flagged as not meaningfully connected:<ul>` +
+            a2.invalid_examples.slice(0, 3).map(ex => `<li>${ex}</li>`).join('') + `</ul></div>`;
+        }
+      }
+      html += `</div>`;
+      box.innerHTML = html;
+    }
+
+    async function checkOntologyScore(axis1Only, axis2Only) {
+      const docId = selectedDocId;
+      if (!docId) { showError('Pick a document first.'); return; }
+      showError('');
+      const btn = document.getElementById(axis1Only ? 'check_axis1_btn' : 'check_axis2_btn');
+      const otherBtn = document.getElementById(axis1Only ? 'check_axis2_btn' : 'check_axis1_btn');
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      otherBtn.disabled = true;
+      btn.textContent = 'Scoring…';
+      document.getElementById('quality_hint').textContent =
+        axis2Only ? 'Running LLM-judge sample — this makes real API calls.' : 'Scored on demand — never runs automatically.';
+      try {
+        const c = ctx();
+        const params = { user_id: c.user_id, role: c.role, axis1_only: axis1Only, axis2_only: axis2Only };
+        const resp = await fetch(`/documents/${encodeURIComponent(docId)}/ontology-score?${qs(params)}`);
+        if (!resp.ok) {
+          const body = await resp.json().catch(() => ({}));
+          throw new Error(body.detail || `${resp.status} ${resp.statusText}`);
+        }
+        const report = await resp.json();
+        // Merge into whatever was already scored for THIS doc, so
+        // checking axis2 after axis1 (or vice versa) shows both
+        // together instead of the second call wiping the first out.
+        if (currentQualityReport.logical_doc_id !== docId) currentQualityReport = { logical_doc_id: docId };
+        if (report.axis1) currentQualityReport.axis1 = report.axis1;
+        if (report.axis2) currentQualityReport.axis2 = report.axis2;
+        currentQualityReport.passes_gate =
+          (currentQualityReport.axis1 ? currentQualityReport.axis1.score >= 0.9 : true) &&
+          (currentQualityReport.axis2 ? currentQualityReport.axis2.score >= 0.9 : true);
+        renderQualityScore(currentQualityReport);
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        btn.disabled = false;
+        otherBtn.disabled = false;
+        btn.textContent = originalText;
+      }
+    }
+
+    function renderStats(snapshot) {
+      document.getElementById('stats').style.display = 'block';
+      document.getElementById('stat_stage').textContent = snapshot.stage;
+      document.getElementById('stat_nodes').textContent = snapshot.node_count;
+      document.getElementById('stat_edges').textContent = snapshot.edge_count;
+
+      const nodeCounts = {};
+      for (const n of snapshot.nodes) nodeCounts[n.type] = (nodeCounts[n.type] || 0) + 1;
+      const nodeBox = document.getElementById('node_breakdown');
+      nodeBox.innerHTML = '<div style="font-weight:700;margin-top:0.4rem;">Node types</div>' +
+        Object.entries(nodeCounts).sort((a, b) => b[1] - a[1]).map(([t, c]) =>
+          `<div class="breakdown-row"><span><span class="swatch" style="background:${NODE_COLORS[t] || NODE_COLORS.Unknown}"></span>${t}</span><span>${c}</span></div>`
+        ).join('');
+
+      const edgeCounts = {};
+      for (const e of snapshot.edges) edgeCounts[e.rel_type] = (edgeCounts[e.rel_type] || 0) + 1;
+      const edgeBox = document.getElementById('edge_breakdown');
+      edgeBox.innerHTML = '<div style="font-weight:700;margin-top:0.6rem;">Edge types</div>' +
+        Object.entries(edgeCounts).sort((a, b) => b[1] - a[1]).map(([t, c]) => {
+          const note = LAYOUT_INVERSE_DUPLICATES.has(t) ? ' <span class="hint" style="display:inline;">(hidden, dup.)</span>' : '';
+          return `<div class="breakdown-row"><span><span class="swatch" style="background:${EDGE_COLORS[t] || '#aecda5'}"></span>${t}${note}</span><span>${c}</span></div>`;
+        }).join('');
+    }
+
+    function renderLegend(snapshot) {
+      const types = new Set(snapshot.nodes.map(n => n.type));
+      const rels = new Set(snapshot.edges.map(e => e.rel_type));
+      let html = '';
+      for (const t of types) {
+        html += `<div class="legend-item"><span class="swatch" style="background:${NODE_COLORS[t] || NODE_COLORS.Unknown}"></span>${t} node</div>`;
+      }
+      for (const r of rels) {
+        html += `<div class="legend-item"><span class="swatch" style="background:${EDGE_COLORS[r] || '#aecda5'}"></span>${r}</div>`;
+      }
+      if (snapshot.nodes.some(n => n.is_external)) {
+        html += `<div class="legend-item"><span class="swatch" style="background:#405249;opacity:0.45;border:1px dashed #2f4539;"></span>dimmed/dashed = outer (other pages)</div>`;
+      }
+      document.getElementById('legend_items').innerHTML = html;
+    }
+
+    function nodeLabel(n) {
+      const title = (n.title || n.id || '').split('\n')[0];
+      return title.length > 28 ? title.slice(0, 27) + '…' : title;
+    }
+
+    // Rendering is plain SVG via D3, not vis-network's canvas. Switched
+    // after extensive debugging of a vis-network issue where the Network
+    // instance held fully correct node/edge/position data immediately
+    // (confirmed directly against the canvas pixel buffer) but the
+    // container stayed visibly blank -- traced to vis-network's internal
+    // render/stabilization loop depending on requestAnimationFrame, which
+    // is throttled/suspended in some automated and backgrounded-tab
+    // contexts, with no reliable app-level workaround. SVG elements are
+    // part of the DOM the instant they're appended -- there is no
+    // separate "paint later" step to race with, so this whole class of
+    // bug isn't reachable here. Layout math itself is also done
+    // synchronously (d3.tree() for X1, d3-force ticked manually for X2/
+    // Final) rather than relying on an animated simulation loop.
+
+    function layoutHierarchical(nodes, edges) {
+      const parentOf = new Map();
+      for (const e of edges) {
+        if (e.rel_type === 'CONTAINS') parentOf.set(e.target_id, e.source_id);
+      }
+      const stratifyInput = nodes.map(n => ({ id: n.id, parentId: parentOf.get(n.id) || null }));
+      const roots = stratifyInput.filter(d => !d.parentId);
+      let data = stratifyInput;
+      if (roots.length > 1) {
+        // Disconnected pieces (shouldn't normally happen in a real
+        // structural snapshot) -- synthesize a virtual root so d3.stratify
+        // doesn't throw on "multiple roots", rather than failing to render.
+        data = [
+          { id: '__root__', parentId: null },
+          ...stratifyInput.map(d => (d.parentId ? d : { ...d, parentId: '__root__' })),
+        ];
+      }
+      let root;
+      try {
+        root = d3.stratify()(data);
+      } catch {
+        return layoutGrid(nodes); // malformed/cyclic parentage -- fall back rather than crash
+      }
+      d3.tree().nodeSize([46, 78])(root);
+      const byId = new Map(nodes.map(n => [n.id, n]));
+      root.each(d => {
+        if (d.data.id === '__root__') return;
+        const n = byId.get(d.data.id);
+        n.x = d.x; n.y = d.y;
+      });
+      // Any node d3.stratify() couldn't place (shouldn't happen given the
+      // virtual-root fallback above, but cheap insurance) gets a grid spot
+      // instead of silently rendering at (undefined, undefined).
+      let gi = 0;
+      for (const n of nodes) {
+        if (n.x == null) { n.x = (gi % 8) * 50; n.y = 700 + Math.floor(gi / 8) * 50; gi++; }
+      }
+    }
+
+    function layoutGrid(nodes) {
+      const perRow = Math.ceil(Math.sqrt(nodes.length));
+      nodes.forEach((n, i) => { n.x = (i % perRow) * 60; n.y = Math.floor(i / perRow) * 60; });
+    }
+
+    function layoutForce(nodes, edges) {
+      const links = edges.map(e => ({ source: e.source_id, target: e.target_id }));
+      const sim = d3.forceSimulation(nodes)
+        .force('link', d3.forceLink(links).id(d => d.id).distance(48).strength(0.25))
+        .force('charge', d3.forceManyBody().strength(-90))
+        .force('center', d3.forceCenter(0, 0))
+        .force('collide', d3.forceCollide(d => (NODE_RADIUS[d.type] || 5) + 6))
+        .stop();
+      for (let i = 0; i < 260; i++) sim.tick();
+    }
+
+    function renderGraph(snapshot) {
+      const container = document.getElementById('graph-canvas');
+      container.innerHTML = '';
+      currentSvg = null;
+      currentZoom = null;
+
+      if (!snapshot.nodes.length) {
+        container.innerHTML = '<div class="empty-state">This stage has no nodes.</div>';
+        return;
+      }
+
+      const nodeIds = new Set(snapshot.nodes.map(n => n.id));
+      // Edges referencing a node outside this stage's set (shouldn't
+      // normally happen, but a partial/failed snapshot write is possible)
+      // are dropped rather than crashing the layout on a dangling ref.
+      const renderEdges = snapshot.edges
+        .filter(e => nodeIds.has(e.source_id) && nodeIds.has(e.target_id))
+        .filter(e => !LAYOUT_INVERSE_DUPLICATES.has(e.rel_type));
+
+      // Mutable per-render copies -- x/y get written onto these directly.
+      const nodes = snapshot.nodes.map(n => ({ ...n }));
+      const byId = new Map(nodes.map(n => [n.id, n]));
+
+      const structuralOnly = currentStage === 'x1_structural' && viewingPageNumber == null;
+      if (structuralOnly) {
+        layoutHierarchical(nodes, renderEdges);
+      } else {
+        layoutForce(nodes, renderEdges);
+      }
+
+      // Parallel-edge offsets: multiple edges of different rel_types
+      // between the SAME two nodes (e.g. CONTAINS + SAME_CATEGORY +
+      // SHARES_ENTITY all connecting one Section to one Page) previously
+      // drew as coincident lines -- visually indistinguishable from a
+      // single edge, with only the last-drawn label visible. Each edge in
+      // a same-pair group now gets a small perpendicular offset, fanned
+      // out symmetrically around the straight line, so every relationship
+      // is separately visible and clickable. Grouped by node pair
+      // regardless of direction (sorted key) since PART_OF/FOLLOWS being
+      // filtered out above still leaves e.g. CONTAINS and SHARES_ENTITY
+      // pointing opposite ways between the same two nodes.
+      const EDGE_PARALLEL_SPACING = 16;
+      const pairGroups = new Map();
+      for (const e of renderEdges) {
+        const key = [e.source_id, e.target_id].sort().join('|');
+        (pairGroups.get(key) || pairGroups.set(key, []).get(key)).push(e);
+      }
+      const edgeOffsets = new Map();
+      for (const group of pairGroups.values()) {
+        const n = group.length;
+        group.forEach((e, i) => edgeOffsets.set(e, (i - (n - 1) / 2) * EDGE_PARALLEL_SPACING));
+      }
+
+      const width = container.clientWidth || 600;
+      const height = container.clientHeight || 600;
+
+      const svg = d3.select(container).append('svg').attr('width', width).attr('height', height);
+      currentSvg = svg;
+      const g = svg.append('g');
+
+      // One arrowhead marker per rel_type color actually present, so
+      // directed edges read like Neo4j Browser's arrow+label relationships
+      // instead of undirected lines. Marker id is derived from rel_type
+      // (already identifier-safe) rather than the color, so it stays
+      // legible in the DOM and stable across snapshots.
+      const usedRelTypes = Array.from(new Set(renderEdges.map(d => d.rel_type)));
+      const defs = svg.append('defs');
+      defs.selectAll('marker')
+        .data(usedRelTypes)
+        .enter()
+        .append('marker')
+        .attr('id', d => `arrow-${markerSafeId(d)}`)
+        .attr('viewBox', '0 0 10 10')
+        .attr('refX', 9)
+        .attr('refY', 5)
+        .attr('markerWidth', 6)
+        .attr('markerHeight', 6)
+        .attr('orient', 'auto-start-reverse')
+        .append('path')
+        .attr('d', 'M0,0 L10,5 L0,10 Z')
+        .attr('fill', d => EDGE_COLORS[d] || '#aecda5');
+
+      // External edges (this page's nodes connecting out to nodes elsewhere
+      // in the document, see query_page_scoped_snapshot_sync) are dimmer
+      // and dashed regardless of axis, distinct from the existing axis-2
+      // dimming and rel-type dashing -- both signals compose (an external
+      // axis-2 edge is dimmer still).
+      const edgeOpacity = d => (d.scope === 'external' ? (d.axis === 2 ? 0.3 : 0.4) : (d.axis === 2 ? 0.5 : 0.8));
+      const edgeWidth = d => (d.axis === 2 ? Math.min(1.2 + (d.weight || 1) * 0.35, 4) : 1.4);
+
+      const edgeSel = g.selectAll('path.graph-edge')
+        .data(renderEdges)
+        .enter()
+        .append('path')
+        .attr('class', 'graph-edge')
+        .attr('d', d => edgePath(byId.get(d.source_id), byId.get(d.target_id), structuralOnly, edgeOffsets.get(d) || 0))
+        .attr('stroke', d => EDGE_COLORS[d.rel_type] || '#aecda5')
+        .attr('stroke-width', edgeWidth)
+        .attr('stroke-dasharray', d => (d.scope === 'external' || EDGE_DASH.has(d.rel_type) ? '3,3' : null))
+        .attr('opacity', edgeOpacity)
+        .attr('marker-end', d => `url(#arrow-${markerSafeId(d.rel_type)})`)
+        .style('cursor', 'pointer')
+        .on('click', (event, d) => { event.stopPropagation(); showEdgeDetail(d); })
+        .on('mouseenter', function () { d3.select(this).attr('opacity', 1).attr('stroke-width', 4); })
+        .on('mouseleave', function (event, d) {
+          d3.select(this).attr('opacity', edgeOpacity(d)).attr('stroke-width', edgeWidth(d));
+        });
+
+      // Relationship-name label at each edge's midpoint, matching Neo4j
+      // Browser's convention of printing the rel type on the line itself
+      // rather than only surfacing it in a side panel on click.
+      currentEdgeLabelSel = g.selectAll('text.edge-label')
+        .data(renderEdges)
+        .enter()
+        .append('text')
+        .attr('class', 'edge-label')
+        .attr('transform', d => edgeLabelTransform(byId.get(d.source_id), byId.get(d.target_id), structuralOnly, edgeOffsets.get(d) || 0))
+        .style('display', document.getElementById('show_edge_labels').checked ? null : 'none')
+        .text(d => d.rel_type);
+
+      // Adjacency, built once per render, so drag/focus don't rescan all
+      // edges per node -- just the touching set.
+      const touchingEdges = new Map();
+      for (const e of renderEdges) {
+        (touchingEdges.get(e.source_id) || touchingEdges.set(e.source_id, []).get(e.source_id)).push(e);
+        (touchingEdges.get(e.target_id) || touchingEdges.set(e.target_id, []).get(e.target_id)).push(e);
+      }
+
+      function redrawEdgesTouching(nodeId) {
+        const touching = new Set(touchingEdges.get(nodeId) || []);
+        edgeSel.filter(e => touching.has(e))
+          .attr('d', e => edgePath(byId.get(e.source_id), byId.get(e.target_id), structuralOnly, edgeOffsets.get(e) || 0));
+        currentEdgeLabelSel.filter(e => touching.has(e))
+          .attr('transform', e => edgeLabelTransform(byId.get(e.source_id), byId.get(e.target_id), structuralOnly, edgeOffsets.get(e) || 0));
+      }
+
+      // Manual repositioning, not a re-run of the layout simulation --
+      // node.x/y are just overwritten and dependent edges redrawn, same
+      // idiom Neo4j Browser uses to let you drag a node out of a dense
+      // cluster without disturbing the rest of the layout.
+      const drag = d3.drag()
+        .on('start', function () { d3.select(this).raise(); })
+        .on('drag', function (event, d) {
+          d.x = event.x; d.y = event.y;
+          d3.select(this).attr('transform', `translate(${d.x},${d.y})`);
+          redrawEdgesTouching(d.id);
+        });
+
+      function clearFocus() {
+        nodeSel.attr('opacity', 1);
+        edgeSel.attr('opacity', d => (d.axis === 2 ? 0.5 : 0.8));
+        currentEdgeLabelSel.style('display', document.getElementById('show_edge_labels').checked ? null : 'none');
+      }
+
+      const nodeSel = g.selectAll('g.graph-node')
+        .data(nodes)
+        .enter()
+        .append('g')
+        .attr('class', 'graph-node')
+        .attr('transform', d => `translate(${d.x},${d.y})`)
+        .call(drag)
+        .on('click', (event, d) => { event.stopPropagation(); showNodeDetail(d); })
+        .on('dblclick', (event, d) => {
+          // No backend round-trip: the full snapshot is already loaded, so
+          // "expand" here means reveal-by-dimming everything except d and
+          // its direct neighbors, rather than fetching anything new.
+          event.stopPropagation();
+          const neighborIds = new Set([d.id]);
+          for (const e of (touchingEdges.get(d.id) || [])) {
+            neighborIds.add(e.source_id); neighborIds.add(e.target_id);
+          }
+          nodeSel.attr('opacity', n => (neighborIds.has(n.id) ? 1 : 0.12));
+          edgeSel.attr('opacity', e => (neighborIds.has(e.source_id) && neighborIds.has(e.target_id) ? 1 : 0.05));
+          currentEdgeLabelSel.style('display', e =>
+            (neighborIds.has(e.source_id) && neighborIds.has(e.target_id))
+              ? (document.getElementById('show_edge_labels').checked ? null : 'none')
+              : 'none'
+          );
+        })
+        .on('mouseenter', function (event, d) { d3.select(this).select('circle').attr('r', (NODE_RADIUS[d.type] || 5.5) * 1.35); })
+        .on('mouseleave', function (event, d) { d3.select(this).select('circle').attr('r', NODE_RADIUS[d.type] || 5.5); });
+
+      // External neighbor nodes (this page's edges reaching out to other
+      // pages, see query_page_scoped_snapshot_sync) are dimmed with a
+      // dashed ring so it's visually clear at a glance which nodes are
+      // actually on this page vs. just context for an outgoing edge.
+      nodeSel.append('circle')
+        .attr('r', d => NODE_RADIUS[d.type] || 5.5)
+        .attr('fill', d => NODE_COLORS[d.type] || NODE_COLORS.Unknown)
+        .attr('fill-opacity', d => (d.is_external ? 0.45 : 1))
+        .attr('stroke', d => (d.is_external ? '#2f4539' : 'none'))
+        .attr('stroke-width', d => (d.is_external ? 1.25 : 0))
+        .attr('stroke-dasharray', d => (d.is_external ? '2,2' : null));
+
+      nodeSel.append('text')
+        .attr('x', d => (NODE_RADIUS[d.type] || 5.5) + 4)
+        .attr('y', 3.5)
+        .attr('opacity', d => (d.is_external ? 0.6 : 1))
+        .text(d => nodeLabel(d));
+
+      svg.on('click', () => {
+        document.getElementById('detail_body').innerHTML = '<div class="detail-empty">Click a node or edge to inspect it.</div>';
+        clearFocus();
+      });
+
+      // Zoom/pan is entirely event-driven (wheel/drag), not tied to any
+      // animation loop -- the class of issue documented above only
+      // affected the INITIAL unattended paint, not user-triggered
+      // interaction, so d3-zoom is safe to use here even for the same
+      // environment that broke vis-network's own render loop.
+      const zoom = d3.zoom().scaleExtent([0.08, 6]).on('zoom', (event) => g.attr('transform', event.transform));
+      svg.call(zoom);
+      currentZoom = zoom;
+
+      // Fit the initial view to the data -- computed directly from node
+      // positions, applied as a single immediate transform (no
+      // .transition()), so the first frame the user sees is already
+      // correctly framed.
+      const pad = 40;
+      const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
+      const [minX, maxX] = [Math.min(...xs), Math.max(...xs)];
+      const [minY, maxY] = [Math.min(...ys), Math.max(...ys)];
+      const dataW = Math.max(1, maxX - minX), dataH = Math.max(1, maxY - minY);
+      const scale = Math.min(2, (width - pad * 2) / dataW, (height - pad * 2) / dataH);
+      const clampedScale = Math.max(0.15, Math.min(scale, 2));
+      const tx = width / 2 - clampedScale * (minX + maxX) / 2;
+      const ty = height / 2 - clampedScale * (minY + maxY) / 2;
+      svg.call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(clampedScale));
+
+      const controls = document.createElement('div');
+      controls.className = 'zoom-controls';
+      controls.innerHTML = `
+        <button class="zoom-btn" id="zoom_in" type="button" title="Zoom in">+</button>
+        <button class="zoom-btn" id="zoom_out" type="button" title="Zoom out">&minus;</button>
+        <button class="zoom-btn" id="zoom_reset" type="button" title="Fit to view">&#8634;</button>`;
+      container.appendChild(controls);
+      document.getElementById('zoom_in').addEventListener('click', () => svg.transition().duration(150).call(zoom.scaleBy, 1.4));
+      document.getElementById('zoom_out').addEventListener('click', () => svg.transition().duration(150).call(zoom.scaleBy, 1 / 1.4));
+      document.getElementById('zoom_reset').addEventListener('click', () => {
+        svg.transition().duration(200).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(clampedScale));
+      });
+
+      const hint = document.createElement('div');
+      hint.className = 'graph-hint';
+      hint.textContent = 'Scroll to zoom · drag canvas to pan, drag a node to move it · click for detail · double-click a node to focus its neighbors';
+      container.appendChild(hint);
+    }
+
+    function edgePath(a, b, curved, offset = 0) {
+      if (!a || !b) return '';
+      if (offset !== 0) {
+        // Parallel edge (see EDGE_PARALLEL_SPACING in renderGraph): a
+        // quadratic curve through a control point displaced perpendicular
+        // to the straight line by `offset` px, so multiple edges between
+        // the same two nodes fan out instead of drawing as one coincident
+        // line regardless of whether this is the tree or force layout.
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        const cx = mx + nx * offset, cy = my + ny * offset;
+        return `M${a.x},${a.y} Q${cx},${cy} ${b.x},${b.y}`;
+      }
+      if (!curved) return `M${a.x},${a.y} L${b.x},${b.y}`;
+      // Gentle vertical curve for the hierarchical tree -- reads as an
+      // organic tree connector instead of rigid straight segments.
+      const midY = (a.y + b.y) / 2;
+      return `M${a.x},${a.y} C${a.x},${midY} ${b.x},${midY} ${b.x},${b.y}`;
+    }
+
+    // marker id must be a valid CSS/DOM identifier; rel_type values
+    // (CONTAINS, SHARES_ENTITY, ...) already are, this just guards
+    // against any unexpected character rather than assuming it.
+    function markerSafeId(relType) {
+      return String(relType || 'unknown').replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    function edgeLabelTransform(a, b, curved, offset = 0) {
+      if (!a || !b) return '';
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      if (offset !== 0) {
+        // Position the label at the same displaced point its curve passes
+        // through, so each parallel edge's label sits beside its own line
+        // instead of every one stacking at the shared midpoint.
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        return `translate(${mx + nx * offset},${my + ny * offset})`;
+      }
+      if (curved) {
+        // Hierarchical tree edges are bezier curves, not straight lines --
+        // rotating text along a curve reads worse than just offsetting it
+        // beside the curve's midpoint and keeping it horizontal.
+        return `translate(${mx + 6},${my - 3})`;
+      }
+      // Straight (force-layout) edges: rotate the label to run along the
+      // line like Neo4j Browser does, flipping upside-down segments right
+      // side up so the text never reads inverted.
+      let angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      if (angle > 90) angle -= 180;
+      if (angle < -90) angle += 180;
+      return `translate(${mx},${my - 4}) rotate(${angle})`;
+    }
+
+    function field(k, v) {
+      return `<div class="detail-field"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+    }
+
+    function showNodeDetail(n) {
+      const color = NODE_COLORS[n.type] || NODE_COLORS.Unknown;
+      let html = `<span class="badge" style="background:${color}">${n.type}</span>`;
+      html += field('ID', n.id);
+      html += field('Title', (n.title || '').replace(/\n/g, ' / ') || '—');
+      html += field('Depth', n.depth ?? '—');
+      html += field('Order', n.order ?? '—');
+      html += field('Pages', n.page_start != null ? `${n.page_start}–${n.page_end}` : '—');
+      html += field('Text length', n.text_len ?? '—');
+      html += field('Entities extracted', n.n_entities ?? 0);
+      html += field('Has embedding', n.has_embedding ? 'yes' : 'no');
+      if (n.region_kind) html += field('Region kind', n.region_kind);
+      document.getElementById('detail_body').innerHTML = html;
+    }
+
+    function showEdgeDetail(e) {
+      const color = EDGE_COLORS[e.rel_type] || '#aecda5';
+      let html = `<span class="badge" style="background:${color}">${e.rel_type}</span>`;
+      html += field('Source', e.source_id);
+      html += field('Target', e.target_id);
+      html += field('Axis', e.axis === 1 ? '1 (structural)' : e.axis === 2 ? '2 (semantic)' : e.axis);
+      html += field('Weight', e.weight);
+      html += field('Confidence', `${e.confidence} (${e.confidence_tier || 'n/a'})`);
+      html += field('Properties', `<pre class="props">${JSON.stringify(e.properties || {}, null, 2)}</pre>`);
+      document.getElementById('detail_body').innerHTML = html;
+    }
+
+    // ── Page-level validation panel ─────────────────────────────────────
+    // Doc-level quality (above) answers "is this document trustworthy
+    // overall?" This answers "which specific pages aren't" -- coverage is
+    // measured per page (re-parsed source text vs. what's in the graph),
+    // not inferred from document-wide node counts.
+
+    function statusLabel(status) {
+      if (status === 'PASS') return 'pass';
+      if (status === 'RE_EXTRACT_REQUIRED') return 're-extract';
+      if (status === 'REPARSE_MISMATCH') return 'mismatch';
+      return status;
+    }
+
+    function renderPageList(report) {
+      const summaryBox = document.getElementById('pages_summary');
+      const listBox = document.getElementById('page_list');
+      if (report.error) {
+        summaryBox.innerHTML = `<span style="color:#8e3d2d;">${report.error}</span>`;
+        listBox.style.display = 'none';
+        return;
+      }
+      const s = report.summary;
+      summaryBox.innerHTML =
+        `${s.page_count} page(s) · avg coverage ${(s.avg_coverage * 100).toFixed(1)}% · ` +
+        `<span style="color:${s.pages_failing ? '#a94b39' : '#2f8455'};font-weight:700;">${s.pages_failing} flagged</span>`;
+      listBox.style.display = 'block';
+      listBox.innerHTML = report.pages.map(p => `
+        <div class="page-row" data-page="${p.page_number}">
+          <span class="pg-num">p${p.page_number}</span>
+          <span class="pg-dot ${p.status}" title="${statusLabel(p.status)}"></span>
+          <span class="pg-cov">${(p.coverage * 100).toFixed(0)}% cov</span>
+          <span class="pg-meta">${p.entity_count} ent · ${p.edge_count} edge</span>
+        </div>
+      `).join('');
+      listBox.querySelectorAll('.page-row').forEach(el => {
+        el.addEventListener('click', () => selectPageRow(Number(el.dataset.page), el));
+      });
+    }
+
+    async function checkPages() {
+      const docId = selectedDocId;
+      if (!docId) { showError('Pick a document first.'); return; }
+      showError('');
+      const btn = document.getElementById('check_pages_btn');
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Checking…';
+      document.getElementById('pages_hint').textContent = 'Re-parsing the stored PDF — no LLM calls, but not instant on large documents.';
+      try {
+        const c = ctx();
+        const resp = await fetch(`/ingest/quality/${encodeURIComponent(docId)}/pages?${qs({ user_id: c.user_id, role: c.role })}`);
+        if (!resp.ok) {
+          const body = await resp.json().catch(() => ({}));
+          throw new Error(body.detail || `${resp.status} ${resp.statusText}`);
+        }
+        currentPageReport = await resp.json();
+        renderPageList(currentPageReport);
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+        document.getElementById('pages_hint').textContent = "Coverage = re-parsed page text vs. what's in the graph. Click a page to see its inner and outer edges.";
+      }
+    }
+
+    async function selectPageRow(pageNumber, rowEl) {
+      const docId = selectedDocId;
+      if (!docId) return;
+      document.querySelectorAll('.page-row').forEach(el => el.classList.toggle('selected', el === rowEl));
+      showError('');
+      try {
+        const c = ctx();
+        const resp = await fetch(
+          `/documents/${encodeURIComponent(docId)}/pages/${pageNumber}/graph?${qs({ user_id: c.user_id, role: c.role })}`
+        );
+        if (!resp.ok) {
+          const body = await resp.json().catch(() => ({}));
+          throw new Error(body.detail || `${resp.status} ${resp.statusText}`);
+        }
+        const snapshot = await resp.json();
+        viewingPageNumber = pageNumber;
+        currentSnapshot = snapshot;
+        drawPageScoped(snapshot, pageNumber);
+        document.getElementById('back_to_doc_btn').style.display = 'block';
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+
+    // The page view arrives with this page's nodes AND their links out to the
+    // rest of the document. That outer context is genuinely useful, but it
+    // dominates: the snapshot query's own note records a page with 10 inner
+    // edges and 64 outer ones, so the page's own structure is buried in a
+    // hairball six times its size and the view stops being readable.
+    //
+    // So it opens on the page itself and reveals the outer edges on request.
+    // Nothing is discarded -- the toggle re-renders from the same snapshot.
+    let showOuterEdges = false;
+
+    function innerOnly(snapshot) {
+      if (showOuterEdges) return snapshot;
+      const kept = new Set(snapshot.nodes.filter(n => !n.is_external).map(n => n.id));
+      return {
+        ...snapshot,
+        nodes: snapshot.nodes.filter(n => kept.has(n.id)),
+        edges: (snapshot.edges || []).filter(e => kept.has(e.source) && kept.has(e.target)),
+      };
+    }
+
+    function drawPageScoped(snapshot, pageNumber) {
+      const view = innerOnly(snapshot);
+      renderStats(view);
+      renderGraph(view);
+      renderLegend(view);
+      const banner = document.createElement('div');
+      banner.className = 'page-scoped-banner';
+      const outer = snapshot.external_edge_count || 0;
+      banner.innerHTML =
+        `<span>Page ${pageNumber} — ${snapshot.internal_edge_count} edge(s) on this page` +
+        (outer ? `, ${outer} to other pages ${showOuterEdges ? 'shown' : 'hidden'}` : '') +
+        `</span>` +
+        (outer ? `<button id="toggle_outer">${showOuterEdges ? 'Hide' : 'Show'} outer edges</button>` : '');
+      const canvas = document.getElementById('graph-canvas');
+      canvas.appendChild(banner);
+      const btn = document.getElementById('toggle_outer');
+      if (btn) btn.onclick = () => {
+        showOuterEdges = !showOuterEdges;
+        canvas.querySelectorAll('.page-scoped-banner').forEach(b => b.remove());
+        drawPageScoped(snapshot, pageNumber);
+      };
+    }
+
+    function backToDocGraph() {
+      viewingPageNumber = null;
+      document.getElementById('back_to_doc_btn').style.display = 'none';
+      document.querySelectorAll('.page-row').forEach(el => el.classList.remove('selected'));
+      if (docLevelSnapshot) {
+        currentSnapshot = docLevelSnapshot;
+        renderStats(docLevelSnapshot);
+        renderGraph(docLevelSnapshot);
+        renderLegend(docLevelSnapshot);
+      } else {
+        document.getElementById('graph-canvas').innerHTML = '<div class="empty-state">Pick a document and stage, then "Load graph".</div>';
+      }
+    }
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => setStage(tab.dataset.stage));
+    });
+    document.getElementById('load_btn').addEventListener('click', loadGraph);
+    document.getElementById('show_edge_labels').addEventListener('change', (e) => {
+      if (currentEdgeLabelSel) currentEdgeLabelSel.style('display', e.target.checked ? null : 'none');
+    });
+    document.getElementById('check_axis1_btn').addEventListener('click', () => checkOntologyScore(true, false));
+    document.getElementById('check_axis2_btn').addEventListener('click', () => checkOntologyScore(false, true));
+    document.getElementById('check_pages_btn').addEventListener('click', checkPages);
+    document.getElementById('back_to_doc_btn').addEventListener('click', backToDocGraph);
+
+    initDocSearch();
+    searchDocs('');
+  </script>
+<script src="/static/nav.js?v=cb7fef1f"></script>
+</body>
+</html>

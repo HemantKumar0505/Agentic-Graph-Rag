@@ -1,0 +1,160 @@
+# Agentic Graph RAG — slim demo (~1 GB app + Neo4j)
+#
+#   cp .env.example .env && docker compose up --build
+#
+# Already have Neo4j on 7687? Use:
+#   docker compose -f docker-compose.yml -f docker-compose.external-neo4j.yml up --build
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: graphrag-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: graphrag-neo4j
+    ports:
+      - "${NEO4J_HTTP_PORT:-17474}:7474"
+      - "${NEO4J_BOLT_PORT:-17687}:7687"
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-password123}
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: apoc.*
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "cypher-shell -u ${NEO4J_USER:-neo4j} -p ${NEO4J_PASSWORD:-password123} 'RETURN 1' || exit 1",
+        ]
+      interval: 5s
+      timeout: 15s
+      retries: 30
+      start_period: 45s
+
+  app:
+    build: .
+    container_name: graphrag-app
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file:
+      - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Always use Docker service name; do not override from .env (localhost breaks in-container).
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-password123}
+      REDIS_URL: redis://redis:6379/0
+      ENABLE_PAGE_VISION: "false"
+      FAST_ROUTE_QUERIES: "true"
+      STRUCTURED_FAST_ANSWER: ${STRUCTURED_FAST_ANSWER:-false}
+      LOAD_NORTHWIND_DEMO: "true"
+      ENABLE_PDF_INGEST: "true"
+      # Blob/vector backends default to local/memory (no extra containers
+      # required for the slim demo). Set BLOB_STORE_BACKEND=minio /
+      # VECTOR_STORE_BACKEND=qdrant in .env and run
+      # `docker compose up minio qdrant app` to opt into the real backends.
+      BLOB_STORE_BACKEND: ${BLOB_STORE_BACKEND:-local}
+      MINIO_ENDPOINT: minio:9000
+      VECTOR_STORE_BACKEND: ${VECTOR_STORE_BACKEND:-memory}
+      QDRANT_URL: http://qdrant:6333
+    volumes:
+      - app_tmp:/app/tmp_ingest
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── Horizontally-scalable ingestion workers ─────────────────────────────
+  # Scale up with: docker compose up --scale worker=N
+  # Each worker picks jobs from the Redis "ingest" queue.
+  worker:
+    build: .
+    # No container_name so Docker can create graphrag-worker-1, -2, etc. on scale
+    # rq and redis ship in requirements.txt, so this needs no install step --
+    # and the entrypoint now execs this instead of discarding it.
+    command: ["rq", "worker", "ingest", "--url", "redis://redis:6379/0", "--with-scheduler"]
+    # How many documents ingest at once: rq runs one job per worker process,
+    # so this IS the ingestion concurrency. Set WORKER_REPLICAS in .env
+    # rather than passing --scale, so a laptop and a cloud deployment differ
+    # by configuration instead of by the command someone remembered to type.
+    # `--scale` still overrides this when you want a one-off.
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+    env_file:
+      - .env
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-password123}
+      REDIS_URL: redis://redis:6379/0
+      INGEST_QUEUE_NAME: ingest
+      BLOB_STORE_BACKEND: ${BLOB_STORE_BACKEND:-local}
+      MINIO_ENDPOINT: minio:9000
+      VECTOR_STORE_BACKEND: ${VECTOR_STORE_BACKEND:-memory}
+      QDRANT_URL: http://qdrant:6333
+    volumes:
+      - app_tmp:/app/tmp_ingest
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Blob storage (raw text / visual_content) — opt in via BLOB_STORE_BACKEND=minio
+  minio:
+    image: minio/minio:latest
+    container_name: graphrag-minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Vector storage (embeddings) — opt in via VECTOR_STORE_BACKEND=qdrant
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: graphrag-qdrant
+    ports:
+      - "${QDRANT_HTTP_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  neo4j_data:
+  redis_data:
+  app_tmp:
+  minio_data:
+  qdrant_data:

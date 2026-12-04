@@ -1,0 +1,2362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentic Graph RAG</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    /* Theme: dark indigo SaaS-app look (after a "Quirkle"-style AI chat
+       helper reference) -- near-black panels floating on a soft lavender
+       page background, vivid indigo/purple accent, Inter throughout. */
+    :root{
+      --bg0:#dfebd8;
+      --bg1:#d5e8cf;
+      --surface:#ffffff;
+      --surface-elevated:#fafdf8;
+      --card: rgba(39,103,63,0.04);
+      --border: #cadcc3;
+      --border-strong: #aecda5;
+      --text:#15251c;
+      --text-secondary:#2f4539;
+      --text-muted:#405249;
+      --accent:#27673f;
+      --accent-soft:rgba(39,103,63,0.10);
+      --accent-glow:rgba(39,103,63,0.22);
+      --success:#2f8455;
+      --danger:#a94b39;
+      --shadow: 0 1px 2px rgba(29,48,38,.05), 0 6px 20px rgba(29,48,38,.07);
+      --shadow-lg: 0 24px 60px rgba(29,48,38,.14);
+      --radius: 10px;
+      --radius-sm: 8px;
+      --radius-lg: 16px;
+      --font-size: 15px;
+      --font-size-sm: 13px;
+      --font-size-xs: 11.5px;
+      --line: 1.6;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --msg-max:  min(720px, 88%);
+    }
+    *{ box-sizing:border-box; }
+    html{ font-size: 16px; -webkit-font-smoothing: antialiased; }
+    body{
+      margin:0;
+      font-family: var(--sans);
+      font-size: var(--font-size);
+      line-height: var(--line);
+      color: var(--text);
+      background: linear-gradient(150deg, var(--bg0) 0%, var(--bg1) 100%);
+      min-height:100vh;
+      display:flex;
+      align-items:stretch;
+      justify-content:center;
+      padding: 20px;
+    }
+    .shell{
+      width:min(1180px, 100%);
+      display:grid;
+      grid-template-columns: 300px 1fr;
+      gap: 20px;
+      height: calc(100vh - 40px - var(--app-nav-h, 0px));
+      max-height: 920px;
+    }
+    @media (max-width: 980px){
+      .shell{ grid-template-columns: 1fr; }
+    }
+    .panel{
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      box-shadow: var(--shadow-lg);
+      overflow:hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel.sidebar{ min-height: 0; }
+    .panel-header{
+      padding: 18px 20px 14px;
+      border-bottom: 3px double var(--border-strong);
+      background: var(--surface-elevated);
+      flex-shrink: 0;
+    }
+    .title{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap: 12px;
+      margin:0;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+    .brand{
+      display:flex;
+      align-items:center;
+      gap: 10px;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 1.125rem;
+      letter-spacing: -0.01em;
+      color: var(--text);
+    }
+    .dot{
+      width:7px;height:7px;border-radius:50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .badge{
+      font-size: var(--font-size-xs);
+      font-weight: 700;
+      padding: 3px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--text-secondary);
+      white-space: nowrap;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .badge.status-ready{ color: var(--success); border-color: var(--success); }
+    .badge.status-busy{ color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+    .badge.status-error{ color: #fff; background: var(--danger); border-color: var(--danger); }
+    .content{
+      padding: 18px 20px 20px;
+      overflow-y: auto;
+    }
+    label{
+      display:block;
+      font-size: var(--font-size-xs);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin: 16px 0 6px;
+    }
+    label:first-of-type{ margin-top: 0; }
+    input[type=text], select{
+      width:100%;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: var(--font-size-sm);
+      outline:none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    input[type=text]:focus, select:focus{
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .hint{
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: var(--font-size-sm);
+      line-height: 1.5;
+    }
+    .hint code{
+      font-family: var(--mono);
+      font-size: 0.85em;
+      color: var(--text);
+      background: #cadcc3;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .btn-row{
+      display:flex; gap: 8px; margin-top: 16px;
+    }
+    button{
+      appearance:none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      cursor:pointer;
+      font-family: var(--sans);
+      font-size: var(--font-size-sm);
+      font-weight: 700;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover:not(:disabled){
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    button.primary{
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 700;
+    }
+    button.primary:hover:not(:disabled){
+      background: #1c4e30;
+      border-color: #1c4e30;
+      filter: none;
+    }
+    button:disabled{
+      opacity: 0.5;
+      cursor:not-allowed;
+    }
+
+    /* Chat */
+    .chat{
+      display:flex;
+      flex-direction:column;
+      min-height: 0;
+      height: 100%;
+    }
+    .chat-body{
+      padding: 20px 24px;
+      flex: 1;
+      overflow-y: auto;
+      /* No scroll-behavior:smooth here on purpose -- streamed tokens can
+         arrive many times a second, and an animated scroll gets retargeted
+         (interrupted mid-flight) on every one, which is what produced the
+         jerky up/down motion. Instant, rAF-throttled jumps (see JS) read as
+         smoother than an animation that never finishes. */
+    }
+    .chat-body::-webkit-scrollbar{ width: 8px; }
+    .chat-body::-webkit-scrollbar-track{ background: transparent; }
+    .chat-body::-webkit-scrollbar-thumb{
+      background: rgba(255,255,255,0.15);
+      border-radius: 4px;
+    }
+    .welcome-card{
+      max-width: 520px;
+      margin: 8px auto 24px;
+      padding: 20px 22px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      text-align: center;
+    }
+    .welcome-card h3{
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: 1.375rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .welcome-card p{
+      margin: 0;
+      font-size: var(--font-size-sm);
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+    .welcome-examples{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 14px;
+    }
+    .example-chip{
+      font-size: var(--font-size-xs);
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .example-chip:hover{
+      border-color: var(--accent);
+      color: var(--text);
+      background: var(--accent-soft);
+    }
+    .msg{
+      display:flex;
+      gap: 12px;
+      margin: 20px 0;
+      align-items: flex-start;
+    }
+    .msg.user{
+      flex-direction: row-reverse;
+    }
+    .msg-avatar{
+      flex-shrink: 0;
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .msg.assistant .msg-avatar{
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent);
+    }
+    .msg.user .msg-avatar{
+      background: var(--surface);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-strong);
+    }
+    .msg-inner{
+      max-width: var(--msg-max);
+      min-width: 0;
+    }
+    .msg-label{
+      font-size: var(--font-size-xs);
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+    .msg.user .msg-label{ text-align: right; }
+    .bubble{
+      padding: 14px 16px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      font-size: var(--font-size);
+      line-height: var(--line);
+      word-wrap: break-word;
+      box-shadow: var(--shadow);
+    }
+    .msg.user .bubble{
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .bubble.plain-text{
+      white-space: pre-wrap;
+      font-size: var(--font-size);
+    }
+    .msg.thinking .bubble{
+      padding: 12px 16px;
+      min-width: 64px;
+    }
+    .typing-dots{
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      height: 20px;
+    }
+    .typing-dots span{
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      animation: typing 1.2s ease-in-out infinite;
+    }
+    .typing-dots span:nth-child(2){ animation-delay: 0.15s; }
+    .typing-dots span:nth-child(3){ animation-delay: 0.3s; }
+    @keyframes typing{
+      0%, 60%, 100%{ transform: translateY(0); opacity: 0.4; }
+      30%{ transform: translateY(-4px); opacity: 1; }
+    }
+    .pres-block{ margin: 14px 0; }
+    .pres-block:first-child{ margin-top: 0; }
+    .pres-block:last-child{ margin-bottom: 0; }
+    .pres-img-wrap{
+      display: inline-block;
+      max-width: min(320px, 85%);
+      vertical-align: top;
+    }
+    .pres-img{
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100%;
+      max-height: 360px;
+      object-fit: contain;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      margin: 4px 0;
+      cursor: zoom-in;
+    }
+    .pres-img-wrap .pres-caption{
+      margin-top: 6px;
+      margin-bottom: 0;
+    }
+    .pres-caption{
+      font-size: var(--font-size-sm);
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+    .pres-table-wrap{
+      overflow-x: auto;
+      margin: 10px 0;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+    table.pres-table{
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--font-size-sm);
+    }
+    table.pres-table th, table.pres-table td{
+      border-bottom: 1px solid var(--border);
+      padding: 10px 12px;
+      text-align: left;
+    }
+    table.pres-table th{
+      background: var(--accent-soft);
+      font-weight: 700;
+      font-size: var(--font-size-xs);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-secondary);
+    }
+    table.pres-table tbody tr:last-child td{ border-bottom: none; }
+    table.pres-table.interactive th{
+      cursor: pointer;
+      user-select: none;
+    }
+    table.pres-table.interactive th:hover{ background: rgba(138,42,32,0.22); }
+    table.pres-table.interactive tbody tr:hover{ background: var(--card); }
+    table.pres-table tr.row-highlight{ background: var(--accent-soft); }
+    /* Wider assistant column when showing charts/tables */
+    .msg-inner.has-rich-ui{
+      max-width: min(920px, 96%);
+    }
+    .pres-chart-canvas-wrap{
+      position: relative;
+      margin: 10px 0;
+      padding: 8px 10px 4px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--card);
+      width: 100%;
+      height: var(--chart-h, 280px);
+      min-height: var(--chart-h, 280px);
+      box-sizing: border-box;
+    }
+    .pres-chart-canvas-wrap canvas{
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    .pres-chart{
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      width: 100%;
+      min-height: 220px;
+      height: 220px;
+      margin: 10px 0;
+      padding: 14px 14px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--card);
+      overflow-x: auto;
+      overflow-y: hidden;
+      box-sizing: border-box;
+    }
+    .stream-toggle{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin-top: 8px;
+      cursor: pointer;
+    }
+    .stream-markdown{
+      margin-top: 10px;
+      white-space: pre-wrap;
+    }
+    .auth-panel{
+      margin-bottom: 14px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .google-signin-slot{
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+    }
+    .auth-user-chip{
+      font-size: var(--font-size-sm);
+      color: var(--muted);
+      padding: 8px 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      margin-top: 8px;
+      word-break: break-all;
+    }
+    .auth-signout{
+      margin-top: 8px;
+      width: 100%;
+      font-size: var(--font-size-sm);
+    }
+    .dev-hint{
+      color: var(--muted);
+      font-weight: normal;
+      font-size: 11px;
+    }
+    .pres-bar-col{
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      min-width: 40px;
+      max-width: 80px;
+      min-height: 0;
+    }
+    .pres-bar-value{
+      font-size: var(--font-size-xs);
+      font-weight: 600;
+      color: var(--text);
+      text-align: center;
+      line-height: 1.25;
+      max-width: 100%;
+      padding: 0 2px;
+      flex-shrink: 0;
+    }
+    .pres-bar-track{
+      width: 100%;
+      height: 96px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-top: 8px;
+      box-sizing: border-box;
+      flex-shrink: 0;
+    }
+    .pres-bar{
+      width: 32px;
+      border-radius: 6px 6px 0 0;
+      min-height: 3px;
+      max-height: 100%;
+      transition: height 0.2s ease, filter 0.15s ease;
+      cursor: default;
+    }
+    .pres-bar-col:hover .pres-bar{ filter: brightness(1.15); }
+    .pres-bar-col.bar-active .pres-bar{ outline: 2px solid var(--accent); }
+    .pres-bar-label{
+      font-size: var(--font-size-xs);
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 1.25;
+      max-width: 100%;
+      padding: 0 2px;
+      flex-shrink: 0;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .pres-md h1{ font-size: 1.25rem; margin: 0.75em 0 0.35em; font-weight: 600; }
+    .pres-md h2{ font-size: 1.1rem; margin: 0.65em 0 0.3em; font-weight: 600; }
+    .pres-md h3{ font-size: 1rem; margin: 0.55em 0 0.25em; font-weight: 600; }
+    .pres-md p{ margin: 0.5em 0; color: var(--text); }
+    .pres-md ul{ margin: 0.5em 0; padding-left: 1.35em; }
+    .pres-md strong{ font-weight: 600; color: var(--text); }
+    .meta-row{
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .meta-chip{
+      font-size: var(--font-size-xs);
+      font-weight: 500;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+    .meta-chip.accent{
+      color: var(--accent);
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .meta-chip.doc-link{
+      cursor: pointer;
+      font: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .meta-chip.doc-link:hover{
+      background: var(--accent);
+      color: #fff;
+    }
+    .source-open-link{
+      display: inline-block;
+      margin-top: 6px;
+      font-size: var(--font-size-xs);
+      color: var(--accent);
+      cursor: pointer;
+      text-decoration: underline;
+      background: none;
+      border: none;
+      padding: 0;
+      font-family: inherit;
+    }
+    .doc-panel-backdrop{
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 40;
+    }
+    .doc-panel-backdrop.open{
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .doc-panel{
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: min(55vw, 760px);
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 0.25s ease;
+      z-index: 41;
+    }
+    .doc-panel.open{
+      transform: translateX(0);
+    }
+    .doc-panel-header{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .doc-panel-title{
+      font-weight: 600;
+      font-size: var(--font-size-sm);
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .doc-panel-close{
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: var(--radius-sm);
+      width: 30px;
+      height: 30px;
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 1;
+    }
+    .doc-panel-close:hover{
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .doc-panel-body{
+      flex: 1;
+      position: relative;
+    }
+    .doc-panel-body iframe{
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+    .doc-panel-empty{
+      padding: 20px;
+      color: var(--text-muted);
+      font-size: var(--font-size-sm);
+    }
+    @media (max-width: 980px){
+      .doc-panel{ width: 100vw; }
+    }
+    .feedback-bar{
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: var(--font-size-xs);
+      color: var(--text-secondary);
+    }
+    .feedback-bar .feedback-label{ margin-right: 4px; }
+    .feedback-btn{
+      padding: 4px 10px;
+      font-size: var(--font-size-xs);
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      line-height: 1.3;
+    }
+    .feedback-btn:hover:not(:disabled){ background: var(--card); }
+    .feedback-btn:disabled{ opacity: 0.45; cursor: default; }
+    .feedback-btn.selected-pass{
+      border-color: var(--success);
+      background: rgba(47,132,85,0.14);
+      color: var(--success);
+    }
+    .feedback-btn.selected-fail{
+      border-color: var(--danger);
+      background: rgba(248,113,113,0.14);
+      color: var(--danger);
+    }
+    .feedback-thanks{ color: var(--text-secondary); font-size: var(--font-size-xs); }
+    details.sources-panel{
+      margin-top: 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--card);
+      overflow: hidden;
+    }
+    details.sources-panel summary{
+      cursor: pointer;
+      padding: 10px 12px;
+      font-size: var(--font-size-sm);
+      font-weight: 500;
+      color: var(--text-secondary);
+      list-style: none;
+      user-select: none;
+    }
+    details.sources-panel summary::-webkit-details-marker{ display: none; }
+    details.sources-panel summary::before{
+      content: '▸ ';
+      display: inline-block;
+      transition: transform 0.15s;
+    }
+    details.sources-panel[open] summary::before{ transform: rotate(90deg); }
+    details.sources-panel[open] summary{
+      border-bottom: 1px solid var(--border);
+    }
+    .source{
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    .chat-input{
+      border-top: 1px solid var(--border);
+      padding: 16px 20px;
+      background: var(--surface-elevated);
+      flex-shrink: 0;
+    }
+    .input-hint{
+      font-size: var(--font-size-xs);
+      color: var(--text-muted);
+      margin-top: 8px;
+      text-align: right;
+    }
+    .input-hint kbd{
+      font-family: var(--mono);
+      font-size: 0.95em;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+    }
+    .input-row{
+      display:flex;
+      gap: 12px;
+      align-items:flex-end;
+    }
+    textarea{
+      flex:1;
+      min-height: 48px;
+      max-height: 160px;
+      resize: vertical;
+      padding: 12px 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      outline:none;
+      line-height: 1.5;
+      font-family: var(--sans);
+      font-size: var(--font-size);
+    }
+    textarea::placeholder{ color: var(--text-muted); }
+    textarea:focus{
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    #send{
+      min-width: 88px;
+      padding: 12px 18px;
+      height: 48px;
+      border-radius: var(--radius);
+    }
+    .error{
+      font-size: var(--font-size-sm);
+      color: var(--danger);
+      background: rgba(248,113,113,0.12);
+      border: 1px solid var(--danger);
+      padding: 12px 16px;
+      border-radius: var(--radius-sm);
+      margin: 0 20px;
+      flex-shrink: 0;
+    }
+    @media (max-width: 980px){
+      .shell{ height: auto; max-height: none; min-height: calc(100vh - 40px - var(--app-nav-h, 0px)); }
+      .chat{ min-height: 70vh; }
+    }
+    /* Which source answers the question is the single most consequential
+       choice on this page -- a documents question sent to the SQL path
+       returns a confident wrong answer, not an error. It sat in a sidebar
+       dropdown where it was easy to not notice, so it lives here instead,
+       always visible above the transcript. */
+    .source-tabs{
+      display:flex; gap:6px; padding:10px 14px 0;
+      border-bottom:1px solid var(--border);
+    }
+    .source-tab{
+      flex:1; display:flex; flex-direction:column; gap:2px;
+      padding:9px 12px; border:1px solid transparent; border-bottom:none;
+      border-radius:9px 9px 0 0; background:transparent; cursor:pointer;
+      font:inherit; font-weight:600; font-size:.85rem; text-align:left;
+      color:var(--text-secondary); transition:background .15s, color .15s;
+    }
+    .source-tab:hover{ background:var(--accent-soft); color:var(--text); }
+    .source-tab.is-active{
+      background:var(--accent-soft); color:var(--text);
+      border-color:var(--border-strong);
+      box-shadow:inset 0 2px 0 var(--accent);
+    }
+    .source-tab-sub{ font-weight:400; font-size:.72rem; opacity:.72; }
+  
+      /* Source picker: a segmented control in the sidebar rather than tabs
+         over the transcript. It decides where the NEXT question goes, which
+         makes it a setting -- so it sits with the other settings instead of
+         competing with the conversation for the top of the page. */
+      .source-toggle{ display:grid; gap:6px; margin:2px 0 14px; }
+      .source-opt{
+        text-align:left; padding:9px 12px; border-radius:12px;
+        background:#f4f8f1; border:1px solid #dae7d4; color:#2f4539;
+        font-size:13px; font-weight:600; cursor:pointer; line-height:1.25;
+      }
+      .source-opt span{ display:block; font-weight:500; font-size:11px;
+        color:#7d9488; margin-top:1px; letter-spacing:0; }
+      .source-opt:hover{ background:#e9f2e5; }
+      .source-opt.is-active{
+        /* Solid colour first, gradient second. White text on this option is
+           unreadable if the gradient does not paint for any reason, so the
+           legible state must not depend on it. */
+        background-color:#1c6b3c;
+        background-image:linear-gradient(180deg,#23864b 0%,#1c6b3c 100%);
+        border-color:#14532d; color:#ffffff;
+      }
+      .source-opt.is-active span{ color:rgba(255,255,255,.78); }
+
+      .doc-picker{ margin-top:12px; padding:11px 13px; border:1px solid #cadcc3;
+        border-radius:12px; background:#f4f8f1; }
+      .doc-picker-label{ font-size:12.5px; color:#405249; margin-bottom:8px; font-weight:600; }
+      .doc-picker-row{ display:flex; flex-wrap:wrap; gap:7px; }
+      .doc-pick{ font-size:12.5px; padding:6px 12px; border-radius:999px;
+        background:#ffffff; border:1px solid #cadcc3; color:#1c4e30;
+        cursor:pointer; font-weight:600; }
+      .doc-pick:hover{ background:#e6f0e2; border-color:#aecda5; }
+      .doc-pick.is-chosen{ background-color:#1c6b3c;
+        background-image:linear-gradient(180deg,#23864b 0%,#1c6b3c 100%);
+        border-color:#14532d; color:#ffffff; }
+</style>
+<link rel="stylesheet" href="/static/theme.css?v=cc1baf0f" />
+  <script defer src="/static/ambient.js?v=7430ec62"></script>
+</head>
+<body>
+  <div class="shell">
+    <div class="panel sidebar">
+      <div class="panel-header">
+        <h2 class="title">
+          <span class="brand"><span class="dot"></span>Graph RAG</span>
+        </h2>
+      </div>
+      <div class="content">
+        <div id="auth_panel" class="auth-panel" style="display:none;"></div>
+
+        <div id="dev_identity" class="dev-identity">
+          <label>Role</label>
+          <select id="role">
+            <option value="public">public</option>
+            <option value="regular_office">regular_office</option>
+            <option value="compliance_officer">compliance_officer</option>
+            <option value="admin">admin</option>
+          </select>
+
+          <label>User ID</label>
+          <input id="user_id" type="text" value="public_001" />
+
+          <label>Department</label>
+          <input id="department" type="text" placeholder="Optional" />
+
+          <label>Ask about</label>
+          <div class="source-toggle" role="tablist" aria-label="What to ask about">
+            <button class="source-opt is-active" role="tab" data-mode="unstructured"
+                    aria-selected="true" type="button">
+              Documents<span>PDFs, reports, policies</span>
+            </button>
+            <button class="source-opt" role="tab" data-mode="structured"
+                    aria-selected="false" type="button">
+              Structured<span>tables, orders, customers</span>
+            </button>
+          </div>
+
+        </div>
+
+        <!-- Set by the tabs above the transcript. Kept as an input so the
+             send paths keep reading one value rather than each knowing how
+             the source is rendered. -->
+        <input id="retrieval_mode" type="hidden" value="unstructured" />
+
+        <label class="stream-toggle">
+          <input id="use_stream" type="checkbox" checked />
+          Stream responses (NDJSON)
+        </label>
+
+        <div class="btn-row">
+          <button id="new_chat">New chat</button>
+          <button class="primary" id="ping">Health</button>
+        </div>
+
+        <div class="hint">
+          Pick role and user for RBAC. Seeded users:
+          <code>public_001</code>, <code>compliance_001</code>, <code>admin_001</code>.
+          For Google OIDC sign-in, use the <code>release/v1.0</code> branch.
+        </div>
+      </div>
+    </div>
+
+    <div class="panel chat">
+      <div class="panel-header">
+        <h2 class="title">
+          <span class="brand">Assistant</span>
+          <span class="badge status-ready" id="status">Ready</span>
+        </h2>
+      </div>
+      <div id="err" class="error" style="display:none;"></div>
+      <div id="chat_body" class="chat-body"></div>
+      <div class="chat-input">
+        <div class="input-row">
+          <textarea id="q" placeholder="Ask about documents, products, sales, policies…" spellcheck="true" rows="1"></textarea>
+          <button class="primary" id="send" type="button">Send</button>
+        </div>
+        <div class="input-hint"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="doc_panel_backdrop" class="doc-panel-backdrop"></div>
+  <div id="doc_panel" class="doc-panel" role="dialog" aria-label="Source document viewer">
+    <div class="doc-panel-header">
+      <span class="doc-panel-title" id="doc_panel_title">Document</span>
+      <button class="doc-panel-close" id="doc_panel_close" type="button" title="Close">&times;</button>
+    </div>
+    <div class="doc-panel-body" id="doc_panel_body"></div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+  <script>
+    const chatBody = document.getElementById('chat_body');
+    const q = document.getElementById('q');
+    // ChatGPT-style auto-follow: keep pinning to the bottom while the user
+    // hasn't scrolled away, but stop yanking them back down the moment they
+    // scroll up to read something. Without this, every streamed token
+    // (many per second) forced an unconditional scrollTop=scrollHeight
+    // snap, which is what produced the jerky up/down motion.
+    const SCROLL_BOTTOM_THRESHOLD = 80;
+    let autoScroll = true;
+    let scrollRaf = null;
+    chatBody.addEventListener('scroll', () => {
+      const distanceFromBottom = chatBody.scrollHeight - chatBody.scrollTop - chatBody.clientHeight;
+      autoScroll = distanceFromBottom <= SCROLL_BOTTOM_THRESHOLD;
+    });
+    const sendBtn = document.getElementById('send');
+    const statusBadge = document.getElementById('status');
+    const errBox = document.getElementById('err');
+
+    const THREAD_SUFFIX_KEY = 'rag_thread_suffix';
+    const THREAD_OWNER_KEY = 'rag_thread_owner';
+    let authConfig = { enabled: false, google_client_id: '', allow_body_fallback: true, feedback_enabled: false };
+    const FEEDBACK_VOTE_PREFIX = 'feedback_vote:';
+    let cachedAuthUserId = null;
+
+    function newThreadSuffix() {
+      try {
+        if (crypto && crypto.randomUUID) return crypto.randomUUID();
+      } catch (_) { /* ignore */ }
+      return 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    }
+
+    function getThreadOwnerId() {
+      if (cachedAuthUserId) return cachedAuthUserId;
+      return (document.getElementById('user_id').value || 'public_001').trim();
+    }
+
+    function resetThreadSuffix() {
+      try {
+        sessionStorage.removeItem(THREAD_SUFFIX_KEY);
+        sessionStorage.removeItem(THREAD_OWNER_KEY);
+      } catch (_) { /* ignore */ }
+    }
+
+    function ensureThreadSuffix() {
+      const owner = getThreadOwnerId();
+      try {
+        const storedOwner = sessionStorage.getItem(THREAD_OWNER_KEY);
+        let suffix = sessionStorage.getItem(THREAD_SUFFIX_KEY);
+        if (!suffix || storedOwner !== owner) {
+          suffix = newThreadSuffix();
+          sessionStorage.setItem(THREAD_SUFFIX_KEY, suffix);
+          sessionStorage.setItem(THREAD_OWNER_KEY, owner);
+        }
+        return suffix;
+      } catch (_) {
+        return 'default';
+      }
+    }
+
+    function buildThreadId() {
+      const owner = getThreadOwnerId();
+      const suffix = ensureThreadSuffix();
+      return owner + ':' + suffix;
+    }
+
+    function authHeaders(extra) {
+      return Object.assign({ 'Content-Type': 'application/json' }, extra || {});
+    }
+
+    // ── Source document viewer (side panel) ──────────────────────────────
+
+    // One citation per claim, rather than one source list per answer. A flat
+    // list cannot say which page supports which sentence, so a reader
+    // checking a four-page answer has to read all four -- which is the thing
+    // that makes a citation worth having. Rendered under the answer rather
+    // than injected into it: the markdown is already rendered by the time
+    // claims arrive, and rewriting that HTML risks breaking it.
+    //
+    // Sentences with no confident source get a dashed, non-clickable marker.
+    // Showing a reader which line they cannot verify is more honest than
+    // leaving it looking the same as the rest.
+    function renderClaimCitations(bubble, claims, documentId, documentTitle) {
+      const rows = (claims || []).filter(c => c && c.text);
+      if (!rows.length) return;
+      const box = document.createElement('div');
+      box.className = 'claim-cites';
+      box.innerHTML = '<div class="claim-cites-head">Sources by claim</div>';
+      for (const c of rows) {
+        const row = document.createElement('div');
+        row.className = 'claim-row';
+        const txt = document.createElement('span');
+        txt.className = 'claim-txt';
+        txt.textContent = c.text.length > 150 ? c.text.slice(0, 150) + '…' : c.text;
+        const cite = document.createElement('button');
+        cite.type = 'button';
+        if (c.source_id && c.page != null) {
+          cite.className = 'claim-cite';
+          // Show the number PRINTED on the page, navigate by the PDF index.
+          // They differ by seven in the Go.Data report, so showing the index
+          // sends a reader hunting for a number the page does not carry.
+          // A unit spanning several pages cites as a range from where it
+          // starts, so the reader opens at the beginning of the content
+          // rather than wherever the matching sentence happened to land.
+          const spans = c.page_end != null && c.page_end !== c.page;
+          const shown = c.page_label != null ? c.page_label : c.page;
+          cite.textContent = spans ? ('pp.' + shown + '–' + c.page_end) : ('p.' + shown);
+          cite.title = c.page_label != null && String(c.page_label) !== String(c.page)
+            ? (c.title ? c.title + ' — ' : '') + 'printed page ' + c.page_label + ', PDF page ' + c.page
+            : (c.title || ('Open page ' + c.page));
+          cite.addEventListener('click', () => openDocPanel(documentId, documentTitle, c.page));
+        } else {
+          cite.className = 'claim-cite unsourced';
+          cite.textContent = 'no source';
+          cite.title = 'No retrieved page clearly supports this sentence';
+          cite.disabled = true;
+        }
+        row.appendChild(txt); row.appendChild(cite);
+        box.appendChild(row);
+      }
+      bubble.appendChild(box);
+    }
+
+    function openDocPanel(documentId, title, page) {
+      if (!documentId) return;
+      const ctx = getCtx();
+      const params = new URLSearchParams({ role: ctx.role, user_id: ctx.user_id });
+      let url = `/documents/${encodeURIComponent(documentId)}/file?${params.toString()}`;
+      if (page) url += `#page=${encodeURIComponent(page)}`;
+
+      document.getElementById('doc_panel_title').textContent = title || documentId;
+      const body = document.getElementById('doc_panel_body');
+      body.innerHTML = '';
+      const iframe = document.createElement('iframe');
+      iframe.src = url;
+      iframe.title = title || documentId;
+      body.appendChild(iframe);
+
+      document.getElementById('doc_panel').classList.add('open');
+      document.getElementById('doc_panel_backdrop').classList.add('open');
+    }
+
+    function firstSourcePage(sources) {
+      const s = sources && sources[0];
+      return s && (s.pdf_page || s.document_page || s.page_start);
+    }
+
+
+    // ── Document picker ──────────────────────────────────────────────────
+    // Shown only when the backend could not tell which document a question
+    // meant. Guessing is measurably worse at corpus scale: unscoped, a
+    // question about a decedent's return was answered from an IRS
+    // medical-expenses publication -- and answered "not covered", which
+    // reads as the corpus lacking the answer rather than the wrong document
+    // having been searched. Picking one re-asks the same question scoped to
+    // it, and the thread stays grounded there for follow-ups.
+    function appendDocumentPicker(bubble, candidates, question) {
+      if (!candidates || !candidates.length) return;
+
+      const box = document.createElement('div');
+      box.className = 'doc-picker';
+
+      const label = document.createElement('div');
+      label.className = 'doc-picker-label';
+      label.textContent = candidates.length === 1
+        ? 'Did you mean this document?'
+        : 'Which document did you mean?';
+      box.appendChild(label);
+
+      const row = document.createElement('div');
+      row.className = 'doc-picker-row';
+      // Capped server-side at 10; a picker long enough to scroll is a worse
+      // answer than the guess it replaces.
+      candidates.forEach((c) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'doc-pick';
+        b.textContent = c.title || c.document_id;
+        b.title = c.document_id;
+        b.addEventListener('click', () => {
+          box.querySelectorAll('.doc-pick').forEach((x) => x.classList.remove('is-chosen'));
+          b.classList.add('is-chosen');
+          // Re-ask the same question, naming the document. That is the same
+          // path a user gets by naming it themselves, so there is one
+          // scoping mechanism rather than two.
+          const q = document.getElementById('q');
+          q.value = `In ${c.title || c.document_id}, ${question}`;
+          const send = document.getElementById('send') || document.querySelector('.send');
+          if (send) send.click();
+        });
+        row.appendChild(b);
+      });
+      box.appendChild(row);
+      bubble.appendChild(box);
+    }
+
+    function appendSourceOpenLink(container, source, documentId, documentTitle) {
+      if (!documentId) return;
+      const page = source && (source.pdf_page || source.document_page || source.page_start);
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'source-open-link';
+      link.textContent = page ? `Open page ${page} in document` : 'Open in document';
+      link.addEventListener('click', () => openDocPanel(documentId, documentTitle, page));
+      container.appendChild(link);
+    }
+
+    function closeDocPanel() {
+      document.getElementById('doc_panel').classList.remove('open');
+      document.getElementById('doc_panel_backdrop').classList.remove('open');
+      // Drop the iframe so a background PDF load can't keep running/holding memory.
+      document.getElementById('doc_panel_body').innerHTML = '';
+    }
+
+    document.getElementById('doc_panel_close').addEventListener('click', closeDocPanel);
+    document.getElementById('doc_panel_backdrop').addEventListener('click', closeDocPanel);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeDocPanel();
+    });
+
+    async function loadAuthConfig() {
+      try {
+        const res = await fetch('/auth/config');
+        if (res.ok) {
+          const cfg = await res.json();
+          authConfig.feedback_enabled = !!cfg.feedback_enabled;
+        }
+      } catch (_) { /* ignore */ }
+    }
+
+    loadAuthConfig();
+
+    let thinkingEl = null;
+
+    function setStatus(text) {
+      statusBadge.textContent = text;
+      statusBadge.classList.remove('status-ready', 'status-busy', 'status-error');
+      if (/think|check/i.test(text)) statusBadge.classList.add('status-busy');
+      else if (/error/i.test(text)) statusBadge.classList.add('status-error');
+      else statusBadge.classList.add('status-ready');
+    }
+
+    function removeThinking() {
+      if (thinkingEl && thinkingEl.parentNode) thinkingEl.parentNode.removeChild(thinkingEl);
+      thinkingEl = null;
+    }
+
+    function showThinking() {
+      removeThinking();
+      const wrap = document.createElement('div');
+      wrap.className = 'msg assistant thinking';
+      wrap.innerHTML = `
+        <div class="msg-avatar" aria-hidden="true">AI</div>
+        <div class="msg-inner">
+          <div class="msg-label">Assistant</div>
+          <div class="bubble">
+            <div class="typing-dots" aria-label="Thinking"><span></span><span></span><span></span></div>
+          </div>
+        </div>`;
+      chatBody.appendChild(wrap);
+      thinkingEl = wrap;
+      scrollToBottom(true);
+    }
+
+    function showError(text) {
+      errBox.style.display = 'block';
+      errBox.textContent = text;
+    }
+    function clearError() {
+      errBox.style.display = 'none';
+      errBox.textContent = '';
+    }
+
+    function scrollToBottom(force) {
+      if (force) autoScroll = true;
+      if (!autoScroll) return;
+      if (scrollRaf) return; // a frame is already scheduled; let it pick up the latest height
+      scrollRaf = requestAnimationFrame(() => {
+        chatBody.scrollTop = chatBody.scrollHeight;
+        scrollRaf = null;
+      });
+    }
+
+    function addMessage(kind, text) {
+      const isUser = kind === 'user';
+      const wrap = document.createElement('div');
+      wrap.className = 'msg ' + kind;
+
+      const avatar = document.createElement('div');
+      avatar.className = 'msg-avatar';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = isUser ? 'U' : 'AI';
+
+      const inner = document.createElement('div');
+      inner.className = 'msg-inner';
+
+      const label = document.createElement('div');
+      label.className = 'msg-label';
+      label.textContent = isUser ? 'You' : 'Assistant';
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble plain-text';
+      bubble.textContent = text;
+
+      inner.appendChild(label);
+      inner.appendChild(bubble);
+      wrap.appendChild(avatar);
+      wrap.appendChild(inner);
+      chatBody.appendChild(wrap);
+      scrollToBottom(true);
+      return bubble;
+    }
+
+    function renderWelcome() {
+      const card = document.createElement('div');
+      card.className = 'welcome-card';
+      card.innerHTML = `
+        <h3>What can I help you find?</h3>
+        <p>Search policy documents, query your structured business data, or explore the knowledge graph with cited sources.</p>
+        <div class="welcome-examples">
+          <button type="button" class="example-chip" data-q="Top 5 products by sales revenue">Top products by revenue</button>
+          <button type="button" class="example-chip" data-q="Show order volumes by month over time">Orders by month</button>
+          <button type="button" class="example-chip" data-q="Tell me about whistleblowing procedures">Policy search</button>
+        </div>`;
+      card.querySelectorAll('.example-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          q.value = btn.getAttribute('data-q');
+          q.focus();
+        });
+      });
+      chatBody.appendChild(card);
+    }
+
+    function buildMetaChips(accessLevel, agent, strategy, routeTool, queryType, presentationKind, followUp, documentTitle, documentId, documentPage) {
+      const chips = [];
+      if (followUp) chips.push({ label: '↳ ' + followUp.replace(/_/g, ' '), accent: true });
+      if (agent) chips.push({ label: agent, accent: true });
+      if (strategy) chips.push({ label: strategy });
+      if (queryType) chips.push({ label: queryType });
+      if (presentationKind) chips.push({ label: 'ui: ' + presentationKind });
+      if (accessLevel) chips.push({ label: accessLevel });
+      if (routeTool) chips.push({ label: routeTool });
+      // Transparency: which ingested document this answer was actually
+      // grounded in, so a conversation drifting to a different document
+      // (e.g. after a tangent question) is visible instead of silent.
+      // Clickable (when documentId is known) to open the real source PDF —
+      // jumps straight to the page the top source chunk came from, not page 1.
+      if (documentTitle) {
+        chips.push({
+          label: 'doc: ' + documentTitle,
+          accent: true,
+          title: documentId ? `Open ${documentTitle}` : documentTitle,
+          onClick: documentId ? () => openDocPanel(documentId, documentTitle, documentPage) : null,
+        });
+      }
+      const row = document.createElement('div');
+      row.className = 'meta-row';
+      chips.forEach(c => {
+        const el = document.createElement(c.onClick ? 'button' : 'span');
+        el.className = 'meta-chip' + (c.accent ? ' accent' : '') + (c.onClick ? ' doc-link' : '');
+        el.textContent = c.label;
+        if (c.title) el.title = c.title;
+        if (c.onClick) {
+          el.type = 'button';
+          el.addEventListener('click', c.onClick);
+        }
+        row.appendChild(el);
+      });
+      return row;
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderMarkdownSimple(el, content) {
+      const raw = (content || '').trim();
+      if (!raw) {
+        el.innerHTML = '<div class="pres-md pres-empty">(No text in response)</div>';
+        return;
+      }
+      let html = escapeHtml(raw);
+      html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+      html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+      html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+      html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      html = html.replace(/\n\n/g, '</p><p>');
+      html = html.replace(/\n/g, '<br>');
+      el.innerHTML = '<div class="pres-md"><p>' + html + '</p></div>';
+    }
+
+    function formatChartValue(v, block) {
+      const n = Number(v);
+      if (Number.isNaN(n)) return String(v);
+      if (block.valueFormat === 'percent') return n.toFixed(1) + '%';
+      if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
+      if (Number.isInteger(n)) return String(n);
+      return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+
+    function sortTableRows(rows, colIdx, asc) {
+      return [...rows].sort((a, b) => {
+        const av = (a[colIdx] || '').replace(/,/g, '');
+        const bv = (b[colIdx] || '').replace(/,/g, '');
+        const an = parseFloat(av);
+        const bn = parseFloat(bv);
+        if (!Number.isNaN(an) && !Number.isNaN(bn)) return asc ? an - bn : bn - an;
+        return asc
+          ? String(a[colIdx]).localeCompare(String(b[colIdx]))
+          : String(b[colIdx]).localeCompare(String(a[colIdx]));
+      });
+    }
+
+    const CHART_PALETTE = [
+      'hsla(210, 70%, 58%, 0.85)',
+      'hsla(168, 65%, 52%, 0.85)',
+      'hsla(132, 60%, 50%, 0.85)',
+      'hsla(95, 58%, 48%, 0.85)',
+      'hsla(48, 70%, 55%, 0.85)',
+      'hsla(280, 55%, 62%, 0.85)',
+      'hsla(320, 60%, 58%, 0.85)',
+      'hsla(12, 72%, 58%, 0.85)',
+    ];
+
+    function chartContainerHeight(chartType, labelCount) {
+      const ctype = (chartType || 'bar').toLowerCase();
+      const n = Math.max(2, labelCount || 2);
+      if (ctype === 'bar-horizontal') {
+        return Math.min(420, Math.max(240, n * 26 + 48));
+      }
+      if (ctype === 'pie' || ctype === 'doughnut') {
+        return 300;
+      }
+      if (ctype === 'line') {
+        return 280;
+      }
+      return 280;
+    }
+
+    function destroyChartsIn(root) {
+      if (!root) return;
+      root.querySelectorAll('.pres-chart-canvas-wrap').forEach((wrap) => {
+        if (wrap._chartResizeObserver) {
+          wrap._chartResizeObserver.disconnect();
+          wrap._chartResizeObserver = null;
+        }
+      });
+      root.querySelectorAll('canvas').forEach((canvas) => {
+        if (canvas.chartInstance) {
+          canvas.chartInstance.destroy();
+          canvas.chartInstance = null;
+        }
+      });
+    }
+
+    function observeChartResize(canvasWrap, chart) {
+      if (!canvasWrap || !chart || typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(() => {
+        if (canvasWrap.isConnected && chart.canvas) {
+          chart.resize();
+        }
+      });
+      ro.observe(canvasWrap);
+      canvasWrap._chartResizeObserver = ro;
+    }
+
+    function renderChartBarsLegacy(block, wrap, vals, labels) {
+      const chart = document.createElement('div');
+      chart.className = 'pres-chart';
+      const max = Math.max(...vals, 1);
+      const trackInnerPx = 88;
+      const barHues = [210, 168, 132, 95, 48, 280, 320];
+      vals.forEach((v, i) => {
+        const col = document.createElement('div');
+        col.className = 'pres-bar-col';
+        const valEl = document.createElement('div');
+        valEl.className = 'pres-bar-value';
+        valEl.textContent = formatChartValue(v, block);
+        const track = document.createElement('div');
+        track.className = 'pres-bar-track';
+        const bar = document.createElement('div');
+        bar.className = 'pres-bar';
+        const px = Math.max(3, Math.round((v / max) * trackInnerPx));
+        bar.style.height = px + 'px';
+        const hue = barHues[i % barHues.length];
+        bar.style.background = `linear-gradient(180deg, hsl(${hue} 70% 58%), hsl(${hue} 65% 42%))`;
+        bar.title = (labels[i] || '') + ': ' + formatChartValue(v, block);
+        track.appendChild(bar);
+        const lbl = document.createElement('div');
+        lbl.className = 'pres-bar-label';
+        lbl.textContent = labels[i] || '';
+        col.appendChild(valEl);
+        col.appendChild(track);
+        col.appendChild(lbl);
+        chart.appendChild(col);
+      });
+      wrap.appendChild(chart);
+    }
+
+    function renderChartJs(canvas, block, chartType, vals, labels) {
+      const ctype = (chartType || 'bar').toLowerCase();
+      const isHorizontal = ctype === 'bar-horizontal';
+      const isPie = ctype === 'pie' || ctype === 'doughnut';
+      const isLine = ctype === 'line';
+      const jsType = isHorizontal ? 'bar' : (isPie ? (ctype === 'doughnut' ? 'doughnut' : 'pie') : (isLine ? 'line' : 'bar'));
+
+      const bg = CHART_PALETTE.slice(0, vals.length);
+      const border = bg.map(c => c.replace('0.85', '1'));
+
+      const dataset = {
+        label: block.title || block.valueKey || 'Value',
+        data: vals,
+        backgroundColor: isLine ? 'hsla(210, 70%, 58%, 0.25)' : bg,
+        borderColor: isLine ? 'hsla(210, 70%, 58%, 1)' : border,
+        borderWidth: isLine ? 2 : 1,
+        fill: isLine,
+        tension: 0.25,
+      };
+
+      const options = {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            display: isPie,
+            position: 'bottom',
+            labels: { color: '#2f4539', boxWidth: 12, padding: 10 },
+          },
+          tooltip: {
+            callbacks: {
+              label(ctx) {
+                let val = ctx.raw;
+                if (typeof ctx.parsed === 'number') val = ctx.parsed;
+                else if (ctx.parsed && typeof ctx.parsed.y === 'number') val = ctx.parsed.y;
+                return (ctx.label || '') + ': ' + formatChartValue(val, block);
+              },
+            },
+          },
+        },
+        scales: {},
+      };
+
+      if (!isPie) {
+        options.scales = {
+          x: {
+            ticks: { color: '#2f4539', maxRotation: 45, minRotation: 0 },
+            grid: { color: '#cadcc3' },
+          },
+          y: {
+            ticks: {
+              color: '#2f4539',
+              callback: (v) => formatChartValue(v, block),
+            },
+            grid: { color: '#cadcc3' },
+            beginAtZero: true,
+          },
+        };
+        if (isHorizontal) {
+          options.indexAxis = 'y';
+        }
+      } else {
+        options.scales = { x: { display: false }, y: { display: false } };
+        if (ctype === 'doughnut') {
+          options.cutout = '58%';
+        }
+      }
+
+      if (canvas.chartInstance) {
+        canvas.chartInstance.destroy();
+      }
+      const instance = new Chart(canvas, {
+        type: jsType,
+        data: { labels, datasets: [dataset] },
+        options,
+      });
+      canvas.chartInstance = instance;
+      requestAnimationFrame(() => {
+        if (canvas.chartInstance) canvas.chartInstance.resize();
+      });
+      const wrap = canvas.parentElement;
+      if (wrap) observeChartResize(wrap, instance);
+    }
+
+    const BLOCK_RENDERERS = {
+      image(block, container) {
+        const wrap = document.createElement('div');
+        wrap.className = 'pres-block pres-img-wrap';
+        const img = document.createElement('img');
+        img.className = 'pres-img';
+        img.src = block.url;
+        img.alt = block.alt || 'Page image';
+        img.loading = 'lazy';
+        img.title = 'Click to view full size';
+        img.addEventListener('click', () => window.open(block.url, '_blank', 'noopener'));
+        wrap.appendChild(img);
+        if (block.caption) {
+          const cap = document.createElement('div');
+          cap.className = 'pres-caption';
+          cap.textContent = block.caption;
+          wrap.appendChild(cap);
+        }
+        container.appendChild(wrap);
+      },
+      table(block, container) {
+        const wrap = document.createElement('div');
+        wrap.className = 'pres-block pres-table-wrap';
+        if (block.title) {
+          const t = document.createElement('div');
+          t.className = 'pres-caption';
+          t.textContent = block.title;
+          wrap.appendChild(t);
+        }
+        const table = document.createElement('table');
+        table.className = 'pres-table' + (block.interactive ? ' interactive' : '');
+        const thead = document.createElement('thead');
+        const hr = document.createElement('tr');
+        let sortState = { col: -1, asc: true };
+        let currentRows = block.rows || [];
+
+        function renderBody() {
+          tbody.innerHTML = '';
+          currentRows.forEach((row, rowIdx) => {
+            const tr = document.createElement('tr');
+            tr.dataset.rowIdx = String(rowIdx);
+            row.forEach(cell => {
+              const td = document.createElement('td');
+              td.textContent = cell;
+              tr.appendChild(td);
+            });
+            if (block.interactive) {
+              tr.addEventListener('mouseenter', () => {
+                wrap.dispatchEvent(new CustomEvent('pres-row-hover', {
+                  detail: { label: row[0] || '' },
+                  bubbles: true,
+                }));
+              });
+            }
+            tbody.appendChild(tr);
+          });
+        }
+
+        (block.headers || []).forEach((h, colIdx) => {
+          const th = document.createElement('th');
+          th.textContent = h;
+          if (block.interactive) {
+            th.title = 'Click to sort';
+            th.addEventListener('click', () => {
+              const asc = sortState.col === colIdx ? !sortState.asc : true;
+              sortState = { col: colIdx, asc };
+              currentRows = sortTableRows(currentRows, colIdx, asc);
+              renderBody();
+            });
+          }
+          hr.appendChild(th);
+        });
+        thead.appendChild(hr);
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        table.appendChild(tbody);
+        renderBody();
+        wrap.appendChild(table);
+        container.appendChild(wrap);
+      },
+      chart(block, container) {
+        const wrap = document.createElement('div');
+        wrap.className = 'pres-block';
+        wrap.dataset.chartType = (block.chartType || 'bar').toLowerCase();
+        if (block.title) {
+          const t = document.createElement('div');
+          t.className = 'pres-caption';
+          t.textContent = block.title;
+          wrap.appendChild(t);
+        }
+        const vals = (block.values || []).map(v => Number(v)).filter(v => !Number.isNaN(v));
+        const labels = block.labels || vals.map((_, i) => String(i + 1));
+        if (vals.length < 2) return;
+
+        const chartType = (block.chartType || 'bar').toLowerCase();
+        if (typeof Chart !== 'undefined') {
+          const canvasWrap = document.createElement('div');
+          canvasWrap.className = 'pres-chart-canvas-wrap';
+          const chartH = chartContainerHeight(chartType, labels.length);
+          canvasWrap.style.setProperty('--chart-h', chartH + 'px');
+          const canvas = document.createElement('canvas');
+          canvasWrap.appendChild(canvas);
+          wrap.appendChild(canvasWrap);
+          try {
+            renderChartJs(canvas, block, chartType, vals, labels);
+          } catch (err) {
+            console.warn('Chart.js render failed, using bars', err);
+            renderChartBarsLegacy(block, wrap, vals, labels);
+          }
+        } else {
+          renderChartBarsLegacy(block, wrap, vals, labels);
+        }
+        container.appendChild(wrap);
+      },
+      markdown(block, container) {
+        const wrap = document.createElement('div');
+        wrap.className = 'pres-block';
+        renderMarkdownSimple(wrap, block.content || '');
+        container.appendChild(wrap);
+      },
+    };
+
+    function markRichUi(inner, blocks) {
+      if (!inner || !blocks || !blocks.length) return;
+      const rich = blocks.some((b) => b.type === 'chart' || b.type === 'table');
+      if (rich) inner.classList.add('has-rich-ui');
+    }
+
+    function renderPresentation(bubble, presentation, fallbackAnswer) {
+      destroyChartsIn(bubble);
+      bubble.classList.remove('plain-text');
+      bubble.textContent = '';
+      const blocks = (presentation && presentation.blocks) || [];
+      const inner = bubble.closest('.msg-inner');
+      markRichUi(inner, blocks);
+      if (!blocks.length) {
+        bubble.classList.add('plain-text');
+        bubble.textContent = fallbackAnswer || '(no answer)';
+        return;
+      }
+      blocks.forEach(block => {
+        const fn = BLOCK_RENDERERS[block.type];
+        if (fn) fn(block, bubble);
+        else {
+          const pre = document.createElement('pre');
+          pre.textContent = JSON.stringify(block, null, 2);
+          bubble.appendChild(pre);
+        }
+      });
+      const hasInteractive = blocks.some(b => b.interactive);
+      if (hasInteractive) {
+        bubble.addEventListener('pres-row-hover', (e) => {
+          const label = (e.detail && e.detail.label) || '';
+          bubble.querySelectorAll('.pres-bar-col').forEach(col => {
+            const lbl = col.querySelector('.pres-bar-label');
+            col.classList.toggle('bar-active', lbl && lbl.textContent.trim() === label.trim());
+          });
+          bubble.querySelectorAll('table.pres-table tbody tr').forEach(tr => {
+            const first = tr.querySelector('td');
+            tr.classList.toggle('row-highlight', first && first.textContent.trim() === label.trim());
+          });
+        });
+      }
+    }
+
+    function formatTelemetryChip(telemetry) {
+      if (!telemetry || !telemetry.totals) return null;
+      const t = telemetry.totals;
+      const tok = Number(t.total_tokens || 0);
+      const calls = `chat:${t.chat_calls || 0} emb:${t.embed_calls || 0}`;
+      const route = telemetry.route || {};
+      const routeBit = route.tool ? `route:${route.tool}` : '';
+      const failBit = telemetry.failed_step ? `fail:${telemetry.failed_step}` : '';
+      const parts = [`tokens:${tok.toLocaleString()} (${calls})`];
+      if (routeBit) parts.push(routeBit);
+      if (failBit) parts.push(failBit);
+      return parts.join(' · ');
+    }
+
+    function formatPipelineSummary(telemetry) {
+      const steps = (telemetry && telemetry.pipeline) || [];
+      if (!steps.length) return null;
+      return steps.map(s => {
+        const ms = s.duration_ms != null ? `${s.duration_ms}ms` : '';
+        const st = s.status === 'error' ? '✗' : '✓';
+        return `${st} ${s.step}${ms ? ' (' + ms + ')' : ''}`;
+      }).join(' → ');
+    }
+
+    function extractTries(telemetry) {
+      const events = (telemetry && telemetry.events) || [];
+      for (const e of events) {
+        if (e.kind === 'structured_execute' && e.meta && typeof e.meta.attempts === 'number') {
+          return e.meta.attempts;
+        }
+      }
+      return null;
+    }
+
+    function getStoredFeedbackVote(requestId) {
+      if (!requestId) return null;
+      try {
+        return sessionStorage.getItem(FEEDBACK_VOTE_PREFIX + requestId);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function setStoredFeedbackVote(requestId, vote) {
+      if (!requestId) return;
+      try {
+        sessionStorage.setItem(FEEDBACK_VOTE_PREFIX + requestId, vote);
+      } catch (_) { /* ignore */ }
+    }
+
+    function setFeedbackBarState(bar, vote, thanksText) {
+      const up = bar.querySelector('[data-vote="pass"]');
+      const down = bar.querySelector('[data-vote="fail"]');
+      const thanks = bar.querySelector('.feedback-thanks');
+      if (up) {
+        up.disabled = true;
+        up.classList.toggle('selected-pass', vote === 'pass');
+      }
+      if (down) {
+        down.disabled = true;
+        down.classList.toggle('selected-fail', vote === 'fail');
+      }
+      if (thanks) thanks.textContent = thanksText || 'Thanks — feedback recorded.';
+    }
+
+    async function submitFeedbackVote(requestId, passed, bar) {
+      if (!requestId || !bar) return;
+      const vote = passed ? 'pass' : 'fail';
+      const up = bar.querySelector('[data-vote="pass"]');
+      const down = bar.querySelector('[data-vote="fail"]');
+      if (up) up.disabled = true;
+      if (down) down.disabled = true;
+      try {
+        const res = await fetch('/feedback/outcome', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ request_id: requestId, passed: passed }),
+        });
+        if (!res.ok) {
+          const detail = await res.text();
+          throw new Error(detail || 'Feedback failed');
+        }
+        setStoredFeedbackVote(requestId, vote);
+        setFeedbackBarState(bar, vote, 'Thanks — feedback recorded.');
+      } catch (err) {
+        if (up) up.disabled = false;
+        if (down) down.disabled = false;
+        const thanks = bar.querySelector('.feedback-thanks');
+        if (thanks) thanks.textContent = (err && err.message) ? String(err.message).slice(0, 120) : 'Could not save feedback';
+      }
+    }
+
+    function buildFeedbackBar(requestId) {
+      if (!authConfig.feedback_enabled || !requestId) return null;
+      const bar = document.createElement('div');
+      bar.className = 'feedback-bar';
+      bar.dataset.requestId = requestId;
+
+      const label = document.createElement('span');
+      label.className = 'feedback-label';
+      label.textContent = 'Helpful?';
+      bar.appendChild(label);
+
+      const up = document.createElement('button');
+      up.type = 'button';
+      up.className = 'feedback-btn';
+      up.dataset.vote = 'pass';
+      up.setAttribute('aria-label', 'Good answer');
+      up.textContent = '👍';
+      up.addEventListener('click', () => submitFeedbackVote(requestId, true, bar));
+
+      const down = document.createElement('button');
+      down.type = 'button';
+      down.className = 'feedback-btn';
+      down.dataset.vote = 'fail';
+      down.setAttribute('aria-label', 'Poor answer');
+      down.textContent = '👎';
+      down.addEventListener('click', () => submitFeedbackVote(requestId, false, bar));
+
+      const thanks = document.createElement('span');
+      thanks.className = 'feedback-thanks';
+      bar.appendChild(up);
+      bar.appendChild(down);
+      bar.appendChild(thanks);
+
+      const prior = getStoredFeedbackVote(requestId);
+      if (prior === 'pass' || prior === 'fail') {
+        setFeedbackBarState(bar, prior, 'Feedback recorded earlier.');
+      }
+      return bar;
+    }
+
+    function appendFeedbackBar(inner, requestId) {
+      const bar = buildFeedbackBar(requestId);
+      if (bar) inner.appendChild(bar);
+    }
+
+    // The question the picker re-asks when a document is chosen. Kept here
+    // rather than read back from the transcript, which may have been
+    // cleared or scrolled away.
+    let lastAskedQuestion = '';
+
+    function addAssistantResponse(answer, sources, accessLevel, agent, strategy, routeTool, routeMethod, presentation, queryType, followUp, telemetry, requestId, documentTitle, documentId, documentCandidates, askedQuestion) {
+      removeThinking();
+      const wrap = document.createElement('div');
+      wrap.className = 'msg assistant';
+
+      const avatar = document.createElement('div');
+      avatar.className = 'msg-avatar';
+      avatar.textContent = 'AI';
+
+      const inner = document.createElement('div');
+      inner.className = 'msg-inner';
+
+      const label = document.createElement('div');
+      label.className = 'msg-label';
+      label.textContent = 'Assistant';
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      const ans = (answer || '').trim();
+      if (presentation && presentation.blocks && presentation.blocks.length) {
+        renderPresentation(bubble, presentation, ans);
+        if (!bubble.textContent.trim() && !bubble.querySelector('.pres-md, .pres-block, img')) {
+          bubble.classList.add('plain-text');
+          bubble.textContent = ans || '(no answer)';
+        }
+      } else {
+        bubble.classList.add('plain-text');
+        bubble.textContent = ans || '(no answer)';
+      }
+
+      inner.appendChild(label);
+      inner.appendChild(bubble);
+      const metaRow = buildMetaChips(
+        accessLevel, agent, strategy, routeTool, queryType,
+        presentation && presentation.kind,
+        followUp,
+        documentTitle,
+        documentId,
+        firstSourcePage(sources)
+      );
+      const telChip = formatTelemetryChip(telemetry);
+      const tries = extractTries(telemetry);
+      if (tries !== null) {
+        const span = document.createElement('span');
+        span.className = 'meta-chip';
+        span.textContent = `tries:${tries}`;
+        metaRow.appendChild(span);
+      }
+      if (telChip) {
+        const span = document.createElement('span');
+        span.className = 'meta-chip';
+        span.title = formatPipelineSummary(telemetry) || telChip;
+        span.textContent = telChip;
+        metaRow.appendChild(span);
+      }
+      inner.appendChild(metaRow);
+      appendFeedbackBar(inner, requestId);
+
+      // Offered before the sources, because it is a correction to the
+      // answer above rather than a detail about it.
+      appendDocumentPicker(bubble, documentCandidates, askedQuestion);
+
+      if (sources && sources.length) {
+        const details = document.createElement('details');
+        details.className = 'sources-panel';
+        const summary = document.createElement('summary');
+        summary.textContent = `View sources (${sources.length})`;
+        details.appendChild(summary);
+
+        sources.slice(0, 10).forEach((s) => {
+          const pre = document.createElement('div');
+          pre.className = 'source';
+          pre.textContent = JSON.stringify(s, null, 2);
+          appendSourceOpenLink(pre, s, documentId, documentTitle);
+          details.appendChild(pre);
+        });
+        if (sources.length > 10) {
+          const more = document.createElement('div');
+          more.className = 'source';
+          more.textContent = `… ${sources.length - 10} more sources not shown`;
+          details.appendChild(more);
+        }
+        inner.appendChild(details);
+      }
+
+      if (telemetry) {
+        const details = document.createElement('details');
+        details.className = 'sources-panel';
+        const summary = document.createElement('summary');
+        summary.textContent = 'View telemetry';
+        details.appendChild(summary);
+        const pre = document.createElement('div');
+        pre.className = 'source';
+        pre.textContent = JSON.stringify(telemetry, null, 2);
+        details.appendChild(pre);
+        inner.appendChild(details);
+      }
+
+      wrap.appendChild(avatar);
+      wrap.appendChild(inner);
+      chatBody.appendChild(wrap);
+      scrollToBottom();
+    }
+
+    function getCtx() {
+      return {
+        role: document.getElementById('role').value,
+        user_id: document.getElementById('user_id').value,
+        department: document.getElementById('department').value || null,
+        retrieval_mode: document.getElementById('retrieval_mode').value,
+        thread_id: buildThreadId()
+      };
+    }
+
+    async function send() {
+      const raw = q.value;
+      if (!raw.trim()) return;
+      clearError();
+      q.value = '';
+
+      // Bulk mode: each non-blank line is its own question, answered one at a
+      // time in order (not in parallel — keeps thread continuity coherent
+      // and avoids hammering the RAG pipeline with N concurrent LLM calls).
+      // A single-line paste behaves exactly as before.
+      const questions = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (questions.length === 0) return;
+
+      sendBtn.disabled = true;
+      try {
+        for (let i = 0; i < questions.length; i++) {
+          const question = questions[i];
+          const suffix = questions.length > 1 ? ` (${i + 1}/${questions.length})` : '';
+          addMessage('user', question);
+          setStatus(`Thinking…${suffix}`);
+          showThinking();
+
+          const ctx = getCtx();
+          const useStream = document.getElementById('use_stream').checked;
+          try {
+            if (useStream) {
+              await sendStreaming(question, ctx);
+            } else {
+              await sendClassic(question, ctx);
+            }
+          } catch (e) {
+            removeThinking();
+            showError(e.message || String(e));
+            // keep going — one bad question shouldn't abort the rest of the queue
+          }
+        }
+        setStatus('Ready');
+      } finally {
+        sendBtn.disabled = false;
+      }
+    }
+
+    async function sendClassic(question, ctx) {
+      lastAskedQuestion = question;
+      const res = await fetch('/query', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          question,
+          role: ctx.role,
+          user_id: ctx.user_id,
+          department: ctx.department,
+          retrieval_mode: ctx.retrieval_mode,
+          thread_id: ctx.thread_id
+        })
+      });
+
+      const payloadText = await res.text();
+      if (!res.ok) throw new Error(payloadText || 'Request failed');
+      const payload = JSON.parse(payloadText);
+
+      addAssistantResponse(
+        payload.answer,
+        payload.sources,
+        payload.access_level,
+        payload.agent,
+        payload.strategy,
+        payload.route_tool,
+        payload.route_method,
+        payload.presentation,
+        payload.query_type,
+        payload.follow_up,
+        payload.telemetry,
+        payload.request_id,
+        payload.document_title,
+        payload.document_id,
+        payload.document_candidates,
+        payload.question || (payload.telemetry && payload.telemetry.question) || lastAskedQuestion
+      );
+    }
+
+    function createStreamingAssistantShell() {
+      removeThinking();
+      const wrap = document.createElement('div');
+      wrap.className = 'msg assistant';
+
+      const avatar = document.createElement('div');
+      avatar.className = 'msg-avatar';
+      avatar.textContent = 'AI';
+
+      const inner = document.createElement('div');
+      inner.className = 'msg-inner';
+
+      const label = document.createElement('div');
+      label.className = 'msg-label';
+      label.textContent = 'Assistant';
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble plain-text';
+      bubble.textContent = '';
+
+      inner.appendChild(label);
+      inner.appendChild(bubble);
+      wrap.appendChild(avatar);
+      wrap.appendChild(inner);
+      chatBody.appendChild(wrap);
+      scrollToBottom();
+
+      return { wrap, inner, bubble, text: '', mdEl: null, hasPresentation: false };
+    }
+
+    function appendStreamToken(state, delta) {
+      if (!delta) return;
+      state.text += delta;
+      if (state.hasPresentation) {
+        if (!state.mdEl) {
+          state.mdEl = document.createElement('div');
+          state.mdEl.className = 'pres-block stream-markdown pres-md';
+          state.bubble.appendChild(state.mdEl);
+        }
+        state.bubble.classList.remove('plain-text');
+        renderMarkdownSimple(state.mdEl, state.text);
+      } else {
+        state.bubble.textContent = state.text;
+      }
+      scrollToBottom();
+    }
+
+    function finalizeStreamingAssistant(state, event) {
+      const answer = event.answer || state.text || '';
+      const presentation = event.presentation;
+      const sources = event.sources || [];
+      const telemetry = event.telemetry || null;
+
+      if (presentation && presentation.blocks && presentation.blocks.length) {
+        const hasChartOrTable = state.bubble.querySelector('.pres-chart-canvas-wrap, .pres-chart, .pres-table');
+        if (!hasChartOrTable) {
+          renderPresentation(state.bubble, presentation, answer);
+        } else {
+          markRichUi(state.inner, presentation.blocks);
+          const hasMd = presentation.blocks.some((b) => b.type === 'markdown');
+          if (hasMd && state.text) {
+            let mdEl = state.bubble.querySelector('.stream-markdown');
+            if (!mdEl) {
+              mdEl = document.createElement('div');
+              mdEl.className = 'pres-block stream-markdown pres-md';
+              state.bubble.appendChild(mdEl);
+            }
+            renderMarkdownSimple(mdEl, state.text || answer);
+          }
+        }
+        if (!state.bubble.textContent.trim() && !state.bubble.querySelector('.pres-md, .pres-block, img')) {
+          state.bubble.classList.add('plain-text');
+          state.bubble.textContent = answer || '(no answer)';
+        }
+      } else if (!state.text && answer) {
+        state.bubble.classList.add('plain-text');
+        state.bubble.textContent = answer;
+      }
+
+      renderClaimCitations(state.bubble, event.claims, event.document_id, event.document_title);
+
+      const metaRow = buildMetaChips(
+        event.access_level,
+        event.agent,
+        event.strategy,
+        event.route_tool,
+        event.query_type,
+        presentation && presentation.kind,
+        event.follow_up,
+        event.document_title,
+        event.document_id,
+        firstSourcePage(sources)
+      );
+      const telChip = formatTelemetryChip(telemetry);
+      if (telChip) {
+        const span = document.createElement('span');
+        span.className = 'meta-chip telemetry-chip';
+        span.textContent = telChip;
+        span.title = formatPipelineSummary(telemetry) || telChip;
+        metaRow.appendChild(span);
+      }
+      state.inner.appendChild(metaRow);
+      appendFeedbackBar(state.inner, event.request_id);
+
+      // Streaming answers never offered the picker, so a declined question
+      // arrived as a list of document ids the reader could not click --
+      // the same dead end as guessing, one step slower. Before the sources,
+      // for the reason given at the non-streaming call site: it corrects the
+      // answer rather than annotating it.
+      appendDocumentPicker(
+        state.bubble,
+        event.document_candidates,
+        event.question || lastAskedQuestion
+      );
+
+      if (sources && sources.length) {
+        const details = document.createElement('details');
+        details.className = 'sources-panel';
+        const summary = document.createElement('summary');
+        summary.textContent = `View sources (${sources.length})`;
+        details.appendChild(summary);
+        sources.slice(0, 10).forEach(s => {
+          const pre = document.createElement('div');
+          pre.className = 'source';
+          pre.textContent = JSON.stringify(s, null, 2);
+          appendSourceOpenLink(pre, s, event.document_id, event.document_title);
+          details.appendChild(pre);
+        });
+        if (sources.length > 10) {
+          const more = document.createElement('div');
+          more.className = 'source';
+          more.textContent = `… ${sources.length - 10} more sources not shown`;
+          details.appendChild(more);
+        }
+        state.inner.appendChild(details);
+      }
+
+      scrollToBottom();
+    }
+
+    async function sendStreaming(question, ctx) {
+      lastAskedQuestion = question;
+      const res = await fetch('/query/stream', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          question,
+          role: ctx.role,
+          user_id: ctx.user_id,
+          department: ctx.department,
+          retrieval_mode: ctx.retrieval_mode,
+          thread_id: ctx.thread_id
+        })
+      });
+
+      if (!res.ok) {
+        const t = await res.text();
+        throw new Error(t || 'Stream request failed');
+      }
+
+      let state = null;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let event;
+          try {
+            event = JSON.parse(line);
+          } catch (err) {
+            console.warn('Bad stream line', line, err);
+            continue;
+          }
+
+          if (event.type === 'error') {
+            throw new Error(event.message || 'Stream error');
+          }
+
+          if (event.type === 'status') {
+            if (!state) state = createStreamingAssistantShell();
+            const phase = event.phase || 'working';
+            setStatus(phase === 'synthesis' ? 'Writing…' : phase === 'retrieval' ? 'Retrieving…' : 'Thinking…');
+            continue;
+          }
+
+          if (event.type === 'presentation' && event.partial && event.blocks) {
+            if (!state) state = createStreamingAssistantShell();
+            state.hasPresentation = true;
+            state.bubble.classList.remove('plain-text');
+            state.bubble.textContent = '';
+            markRichUi(state.inner, event.blocks);
+            renderPresentation(state.bubble, { kind: 'mixed', blocks: event.blocks }, '');
+            setStatus('Writing…');
+            continue;
+          }
+
+          if (event.type === 'token') {
+            if (!state) state = createStreamingAssistantShell();
+            appendStreamToken(state, event.delta || '');
+            continue;
+          }
+
+          if (event.type === 'done') {
+            if (!state) state = createStreamingAssistantShell();
+            finalizeStreamingAssistant(state, event);
+            continue;
+          }
+        }
+      }
+
+      if (buffer.trim()) {
+        try {
+          const event = JSON.parse(buffer);
+          if (event.type === 'done' && state) finalizeStreamingAssistant(state, event);
+        } catch (_) { /* ignore trailing partial */ }
+      }
+    }
+
+    sendBtn.addEventListener('click', send);
+    q.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        send();
+      }
+    });
+
+    // Switching source clears nothing: the transcript is a record of what
+    // was asked, and the tab only decides where the NEXT question goes.
+    const modeInput = document.getElementById('retrieval_mode');
+    const PLACEHOLDERS = {
+      unstructured: 'Ask about your documents — policies, reports, filings…',
+      structured: 'Ask about your data — orders, revenue, customers, totals…',
+    };
+    document.querySelectorAll('.source-opt').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const mode = tab.dataset.mode;
+        if (modeInput.value === mode) return;
+        modeInput.value = mode;
+        document.querySelectorAll('.source-opt').forEach((t) => {
+          const on = t === tab;
+          t.classList.toggle('is-active', on);
+          t.setAttribute('aria-selected', String(on));
+        });
+        document.getElementById('q').placeholder = PLACEHOLDERS[mode];
+      });
+    });
+
+    document.getElementById('new_chat').addEventListener('click', async () => {
+      const ctx = getCtx();
+      chatBody.innerHTML = '';
+      clearError();
+      setStatus('Ready');
+      try {
+        await fetch('/chat/clear', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            thread_id: ctx.thread_id,
+            user_id: ctx.user_id,
+            role: ctx.role,
+          }),
+        });
+      } catch (_) { /* non-fatal */ }
+      resetThreadSuffix();
+      ensureThreadSuffix();
+      renderWelcome();
+    });
+
+    document.getElementById('ping').addEventListener('click', async () => {
+      clearError();
+      setStatus('Checking…');
+      try {
+        const res = await fetch('/health');
+        const text = await res.text();
+        if (!res.ok) throw new Error(text || 'Health check failed');
+        setStatus('Healthy');
+      } catch (e) {
+        showError(e.message || String(e));
+        setStatus('Error');
+      }
+    });
+
+    renderWelcome();
+  </script>
+<script src="/static/nav.js?v=cb7fef1f"></script>
+</body>
+</html>
